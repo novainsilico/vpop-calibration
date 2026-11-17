@@ -57,13 +57,11 @@ SAEM keeps track of the following throughout its iterations, here $k$ denotes th
 \phi^{(k)} & \text{: current PDU estimates,} \\
 \psi_k&\text{: current fixed effects,} \\
 \sigma_k^2&\text{: current estimate of the variance of the measurement error noise, later referred to as residual variance} \\
-s_k^{\text{cross}}&\text{: current stochastic approximation of the expectation of the cross-product sufficient statistic,} \\
-s_k^{\text{outer}}&\text{: current stochastic approximation of the expectation of the outer-product sufficient statistic}^{*}, \\
+s_{i,k}^{\text{mean}}&\text{: current stochastic approximation of the expectation of } \log \phi_i \text{ (one per patient),} \\
+s_k^{\text{second}}&\text{: current stochastic approximation of the expectation of the second-moment sufficient statistic,} \\
 \gamma_k & \text{: current stochastic approximation step size}
 \end{align*}
 ```
-
-${}^{*}$: This is formally an approximation of a **centered** outer-product, not a sufficient statistic because it depends on the provisional $\hat\beta_{k+1}$ (see 1.2.1), itself computed from the running stochastic-approximation state. This is implementation-specific and does not match the SAEM algorithm outlined in [^KuhnLavielle05]. However, the term "sufficient statistic" is chosen here for the sake of simplicity and consistency with the cross-product.
 
 ### 1. E-step
 
@@ -83,33 +81,19 @@ The PDU parameters $\phi^{(k+1)}$ corresponding to the sampled random effects ar
 
 #### 1.2.1 Sufficient statistics
 
-The stochastic approximation is first applied to the cross-product sufficient statistic:
+The stochastic approximation is applied to the per-patient mean and to the second-moment sufficient statistics:
 
 ```math
 \begin{align*}
-\tilde S_{k+1}^{\text{cross}} &= \sum_i {X_i}^T \log \phi_i^{(k+1)}\\
-s_{k+1}^{\text{cross}} &= \gamma_k \tilde S_{k+1}^{\text{cross}} + (1-\gamma_k)s_{k}^{\text{cross}}
+s_{i,k+1}^{\text{mean}} &= \gamma_k \log \phi_i^{(k+1)} + (1-\gamma_k)s_{i,k}^{\text{mean}}\\
+\tilde S_{k+1}^{\text{second}} &= \sum_i \log \phi_i^{(k+1)} \left(\log \phi_i^{(k+1)}\right)^T\\
+s_{k+1}^{\text{second}} &= \gamma_k \tilde S_{k+1}^{\text{second}} + (1-\gamma_k)s_{k}^{\text{second}}
 \end{align*}
 ```
 
-We provisionally compute a target value for the population effects $\hat\beta_{k+1}$ by solving 
+The mean statistic is kept per patient because the design matrix $X_i$ differs between patients.
 
-```math
-\left(\sum_i {X_i}^T X_i\right)\hat\beta_{k+1} = s_{k+1}^{\text{cross}} \tag{2}
-```
-
-Finally, the stochastic approximation is applied to the outer-product sufficient statistic:
-```math
-\begin{align*}
-\tilde S_{k+1}^{\text{outer}} &= \sum_i (\log \phi_i^{(k+1)} - X_i \hat\beta_{k+1}) (\log \phi_i^{(k+1)} - X_i \hat \beta_{k+1})^T\\
-s_{k+1}^{\text{outer}} &= \gamma_k \tilde S_{k+1}^{\text{outer}} + (1-\gamma_k)s_{k}^{\text{outer}}
-\end{align*}
-```
-
-> [!TIP] Note:
-> This is implementation-specific, see the note in the "SAEM iterations" section.
-
-The expressions for $\tilde S_{k+1}^{\text{cross}}$ and $\tilde S_{k+1}^{\text{outer}}$ assume a single MCMC chain for the sake of clarity. When multiple chains are involved (see the `nb_chains` option), they are further averaged over all chains.  
+The expressions above assume a single MCMC chain for the sake of clarity. When multiple chains are involved (see the `nb_chains` option), they are further averaged over all chains.  
 
 #### 1.2.2 Residual variance
 
@@ -140,19 +124,24 @@ The stochastic-approximation update is then
 
 #### 2.1 Population effects $\beta$
 
-The provisional value computed in (2) becomes the new population effects estimate:
+The population effects are the generalized least squares estimate weighted by the current covariance matrix $\Omega_k$, so that covariate coefficients account for the correlations between parameters:
+
 ```math
-\beta_{k+1} = \hat \beta_{k+1}
+\left(\sum_i {X_i}^T \Omega_k^{-1} X_i\right)\beta_{k+1} = \sum_i {X_i}^T \Omega_k^{-1} s_{i,k+1}^{\text{mean}} \tag{2}
 ```
+
+Since $\beta$ and $\Omega$ depend on each other, $\beta_{k+1}$ is computed with $\Omega_k$ instead of maximizing over both jointly (a single ECM step [^Meng93]).
 
 #### 2.2 Covariance matrix $\Omega$
 
 
-The target covariance matrix $\Omega$ reads
+With $\mu_i = X_i \beta_{k+1}$, the target covariance matrix $\Omega$ reads
 
 ```math
-\hat \Omega_{k+1} = \frac{1}{n} s_{k+1}^{\text{outer}}
+\hat \Omega_{k+1} = \frac{1}{n} \left( s_{k+1}^{\text{second}} - \sum_i \left( \mu_i \left(s_{i,k+1}^{\text{mean}}\right)^T + s_{i,k+1}^{\text{mean}} \mu_i^T - \mu_i \mu_i^T \right) \right)
 ```
+
+which is the expectation of $\frac{1}{n}\sum_i (\log \phi_i - \mu_i)(\log \phi_i - \mu_i)^T$ expressed with the sufficient statistics.
 
 Let $\tilde\Omega_{k+1}$ denote the covariance obtained after clamping the eigenvalues of $\hat\Omega_{k+1}$ to $10^{-6}$. During the learning phase, its target diagonal variances are replaced by
 
@@ -208,5 +197,7 @@ Then, we use stochastic approximation for the update:
 [^Lindstrom90]: Lindstrom, M. J., & Bates, D. M. (1990). Nonlinear mixed effects models for repeated measures data. Biometrics, 673-687. https://doi.org/10.2307/2532087
 
 [^KuhnLavielle05]: E. Kuhn, M. Lavielle (2005). Maximum likelihood estimation in nonlinear mixed effects models. Computational Statistics & Data Analysis, Volume 49, Issue 4. https://doi.org/10.1016/j.csda.2004.07.002.
+
+[^Meng93]: Meng, X. L., & Rubin, D. B. (1993). Maximum likelihood estimation via the ECM algorithm: A general framework. Biometrika, 80(2), 267-278. https://doi.org/10.1093/biomet/80.2.267
 
 [^Adam14]: Diederik P. Kingma, Jimmy Ba (2014). Adam: A Method for Stochastic Optimization. https://arxiv.org/abs/1412.6980

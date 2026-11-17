@@ -4,6 +4,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
+from matplotlib.ticker import MaxNLocator
 from sklearn.metrics import r2_score
 import random as rand
 import scipy.stats as stats
@@ -662,41 +663,35 @@ class PlottingUtility:
 
         plt.close(fig)
 
-    def map_vs_covariates(
-        self, additional_covariates = []
-    ):
+    def map_vs_covariates(self, additional_covariates=[]):
         if not hasattr(self.model_diag.sampler, "map"):
             raise Exception("Call sample_conditional_distribution() first")
         # Get MAP estimates and input covariates for descriptors
         model = self.model_diag.model
         betas = model.population_betas.detach().cpu().numpy()
         map_params = self.model_diag.sampler.map_parameters_df
-        input_df = model.data.patients_df.rename(
-            {"id": "id_ref"},
-            axis = "columns"
-        )
+        input_df = model.data.patients_df.rename({"id": "id_ref"}, axis="columns")
 
         assert map_params is not None
 
         patients = pd.merge(map_params, input_df, on="id_ref", suffixes=("", "_input"))
-        
-        # Get covariate and PDU names and counts 
+
+        # Get covariate and PDU names and counts
         cov_names = set(model.covariate_names + additional_covariates)
-        cov_names = list(set.intersection(
-            cov_names,
-            set(patients.columns)
-        ))
+        cov_names = list(set.intersection(cov_names, set(patients.columns)))
         pdu_names = model.pdu_names
         pdu_nb = model.nb_pdu
         cov_nb = len(cov_names)
 
-        assert cov_nb != 0 and pdu_nb != 0, "Model needs to have at least one covariate and one PDU to plot MAP against covariates."
+        assert (
+            cov_nb != 0 and pdu_nb != 0
+        ), "Model needs to have at least one covariate and one PDU to plot MAP against covariates."
 
         n_cols = 3
         n_rows = (pdu_nb * cov_nb + n_cols - 1) // n_cols
         fig, axes = plt.subplots(n_rows, n_cols, figsize=(15, 4 * n_rows))
         axes = np.atleast_1d(axes).flatten()
-        
+
         for i in range(len(cov_names)):
             cov_name = cov_names[i]
             cov_vals = patients.get(cov_name)
@@ -718,40 +713,39 @@ class PlottingUtility:
                 ax.plot(
                     x,
                     inverse_transform_param(phi_ref + slope * x, pdu_def.constraint),
-                    linestyle="--", color="green",
+                    linestyle="--",
+                    color="green",
                     label="Typical value\n(other covariates at median)",
                 )
                 # a dummy categorical test: if a variable has 5 of fewer values, then it's probably a categorical
                 if len(cov_vals.unique()) <= 5:
-                    data = [patients.loc[cov_vals == key, pdu_name] for key in cov_vals.unique()] 
-                    ax.boxplot(
-                        data,
-                        positions = cov_vals.unique(),
-                        label = "MAP estimates"
-                    )
-                else:   
+                    data = [
+                        patients.loc[cov_vals == key, pdu_name]
+                        for key in cov_vals.unique()
+                    ]
+                    ax.boxplot(data, positions=cov_vals.unique(), label="MAP estimates")
+                else:
                     ax.plot(
-                        cov_vals, 
+                        cov_vals,
                         map,
-                        marker = "+",
-                        markersize = 12,
-                        linestyle = "",
-                        label = "MAP estimates"
+                        marker="+",
+                        markersize=12,
+                        linestyle="",
+                        label="MAP estimates",
                     )
 
                     ### Add Pearson correlation
-                    correlations = pd.DataFrame({"map": map, "covariate": cov_vals}).corr(method="pearson")
+                    correlations = pd.DataFrame(
+                        {"map": map, "covariate": cov_vals}
+                    ).corr(method="pearson")
                     map_cov_corr = correlations["map"]["covariate"]
-                    
+
                     anchored_text = AnchoredText(
-                        f"Pearson r: {map_cov_corr:.2f}",
-                        loc=1
+                        f"Pearson r: {map_cov_corr:.2f}", loc=1
                     )
                     ax.add_artist(anchored_text)
 
-                ax.set_title(
-                    f"{pdu_name} as a function of {cov_name}"
-                )
+                ax.set_title(f"{pdu_name} as a function of {cov_name}")
                 ax.set_xlabel(f"{cov_name} (covariate)")
                 ax.set_ylabel(f"{pdu_name} (MAP)")
                 ax.legend(fontsize="small", loc=2)
@@ -1014,5 +1008,96 @@ class PlottingUtility:
         fig.legend(handles, labels, loc="outside upper center", ncol=3, frameon=False)
 
         if not smoke_test:
+            plt.show()
+        plt.close(fig)
+
+    def log_likelihood_around_estimates(
+        self,
+        nb_columns: int = 5,
+        facet_width: float = 3.5,
+        facet_height: float = 2.8,
+    ) -> None:
+        if self.model_diag.log_likelihood_around_estimates is None:
+            self.model_diag.compute_log_likelihood_around_estimates()
+        if self.model_diag.normalized_scores is None:
+            self.model_diag.compute_normalized_scores()
+        log_likelihood_variations = self.model_diag.log_likelihood_around_estimates
+        normalized_scores = self.model_diag.normalized_scores
+
+        names = list(dict.fromkeys(log_likelihood_variations["parameter"]))
+        nb_rows = int(np.ceil(len(names) / nb_columns))
+        fig, axes = plt.subplots(
+            nb_rows,
+            nb_columns,
+            figsize=(facet_width * nb_columns, facet_height * nb_rows),
+            squeeze=False,
+        )
+        for ax, name in zip(axes.flat, names):
+            data = log_likelihood_variations[
+                log_likelihood_variations["parameter"] == name
+            ]
+            estimate = data["estimate"].iloc[0]
+            reference = data["log_likelihood_at_estimates"].iloc[0]
+            ax.plot(
+                data["value"],
+                data["complete_log_likelihood"] - reference,
+                "o-",
+            )
+            ax.axvline(estimate, color="red", linewidth=1.2, label="SAEM estimate")
+            y_limits = ax.get_ylim()
+            slope = normalized_scores.loc[name, "total_score"]
+            ax.plot(
+                data["value"],
+                slope * (data["value"] - estimate),
+                "--",
+                color="orange",
+                label="Tangent from the score (slope = score)",
+            )
+            ax.set_ylim(y_limits)
+            ax.xaxis.set_major_locator(MaxNLocator(nbins=3))
+            ax.yaxis.set_major_locator(MaxNLocator(nbins=4))
+            ax.set_title(name)
+            ax.grid(True, linestyle="--", alpha=0.3)
+        for ax in list(axes.flat)[len(names) :]:
+            ax.axis("off")
+        axes[0, 0].set_ylabel("Δ complete-data log-likelihood")
+        fig.suptitle("Complete-data log-likelihood around the estimates")
+        handles, labels = axes[0, 0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc="lower center", ncol=len(labels), frameon=False)
+        legend_height = 0.45 / fig.get_figheight()
+
+        if not smoke_test:
+            plt.tight_layout(rect=(0, legend_height, 1, 1))
+            plt.show()
+        plt.close(fig)
+
+    def normalized_scores(
+        self,
+        bounds: tuple = (-1.96, 1.96),
+        max_parameters: int = 40,
+        bar_height: float = 0.3,
+    ) -> None:
+        if self.model_diag.normalized_scores is None:
+            self.model_diag.compute_normalized_scores()
+        normalized_scores = self.model_diag.normalized_scores
+
+        z = normalized_scores["z_score"]
+        title = "Normalized score at the estimates"
+        if len(z) > max_parameters:
+            largest = z.abs().sort_values(ascending=False).index[:max_parameters]
+            z = z[z.index.isin(largest)]
+            title += f"\n({max_parameters} largest |z| out of {len(normalized_scores)})"
+
+        fig, ax = plt.subplots(figsize=(6, max(2.0, 1.0 + bar_height * len(z))))
+        ax.barh(z.index, z)
+        for bound in bounds:
+            ax.axvline(bound, color="grey", linestyle="--", linewidth=0.8)
+        ax.axvline(0, color="black", linewidth=1)
+        ax.set_ylim(len(z) - 0.5, -0.5)
+        ax.set_xlabel("normalized score")
+        ax.set_title(title)
+
+        if not smoke_test:
+            plt.tight_layout()
             plt.show()
         plt.close(fig)
