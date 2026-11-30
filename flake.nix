@@ -18,6 +18,7 @@
           openssl
           libz
           ruff
+          google-cloud-sdk
         ];
         shellHook = ''
           export LD_LIBRARY_PATH=${pkgs.stdenv.cc.cc.lib}/lib:${pkgs.libz}/lib
