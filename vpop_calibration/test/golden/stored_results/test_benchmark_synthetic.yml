@@ -129,6 +129,7 @@ output:
       init_step_adaptation: 0.5
       learning_rate_power: 0.7
       annealing_factor: 0.95
+      covariance_aware_m_step: false
       fixed_effects_nb_iter: 1
       fixed_effects_grad_scale: 0.001
       fixed_effects_lr: 0.01
