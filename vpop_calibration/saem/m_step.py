@@ -12,6 +12,12 @@ class MStepProposal(NamedTuple):
 
 
 class MStepState:
+    """Sufficient statistics of the gaussian parameters and the M-step for beta and Omega.
+
+    beta is the generalized least squares estimate weighted by the current Omega, so that
+    covariate coefficients account for the correlations between parameters.
+    """
+
     def __init__(
         self,
         design_matrix: torch.Tensor,
@@ -19,12 +25,7 @@ class MStepState:
         nb_patients: int,
         nb_pdu: int,
     ):
-        # Gather the required properties from the statistical model
         self.X = design_matrix
-        self.X_expanded = self.X.expand(nb_chains, -1, -1, -1)
-        self.gram_matrix = (
-            torch.matmul(self.X.transpose(-1, -2), self.X).sum(dim=0).to(device)
-        )
         self.nb_chains = nb_chains
         self.nb_patients = nb_patients
         self.nb_pdu = nb_pdu
@@ -50,8 +51,12 @@ class MStepState:
             instance.nb_patients,
             instance.nb_pdu,
         )
-        instance.cross_product = instance.compute_cross_product(init_gaussian_params)
-        instance.outer_product, _ = instance.compute_outer_product(init_gaussian_params)
+        instance.mean_gaussian_params = instance.compute_mean_gaussian_params(
+            init_gaussian_params
+        )
+        instance.second_moment_gaussian = instance.compute_second_moment_gaussian(
+            init_gaussian_params
+        )
         return instance
 
     def get_state_dict(self) -> dict[str, Any]:
@@ -60,8 +65,14 @@ class MStepState:
             "nb_chains": self.nb_chains,
             "nb_patients": self.nb_patients,
             "nb_pdu": self.nb_pdu,
-            "cross_product": self.cross_product.detach().cpu().numpy().tolist(),
-            "outer_product": self.outer_product.detach().cpu().numpy().tolist(),
+            "mean_gaussian_params": self.mean_gaussian_params.detach()
+            .cpu()
+            .numpy()
+            .tolist(),
+            "second_moment_gaussian": self.second_moment_gaussian.detach()
+            .cpu()
+            .numpy()
+            .tolist(),
         }
 
     @classmethod
@@ -74,92 +85,94 @@ class MStepState:
             nb_patients=state_dict["nb_patients"],
             nb_pdu=state_dict["nb_pdu"],
         )
-        instance.cross_product = torch.as_tensor(
-            state_dict["cross_product"], device=device, dtype=default_dtype
+        # State dicts saved before the GLS M-step stored `cross_product` and `outer_product`,
+        # which have different shapes and meanings: they fail here with a KeyError.
+        instance.mean_gaussian_params = torch.as_tensor(
+            state_dict["mean_gaussian_params"], device=device, dtype=default_dtype
         )
-        instance.outer_product = torch.as_tensor(
-            state_dict["outer_product"], device=device, dtype=default_dtype
+        instance.second_moment_gaussian = torch.as_tensor(
+            state_dict["second_moment_gaussian"], device=device, dtype=default_dtype
         )
 
         return instance
 
     def __eq__(self, other) -> bool:
         compared_attributes = [
-            "cross_product",
-            "outer_product",
+            "mean_gaussian_params",
+            "second_moment_gaussian",
             "X",
-            "gram_matrix",
         ]
 
         for elem in compared_attributes:
             torch.testing.assert_close(getattr(self, elem), getattr(other, elem))
         return True
 
-    def compute_cross_product(self, gaussian_params: torch.Tensor) -> torch.Tensor:
-        prod = (
-            (self.X_expanded.transpose(-1, -2) @ gaussian_params.unsqueeze(-1))
-            .sum(dim=1)
-            .mean(dim=0)
-        )
-        return prod
-
-    def compute_outer_product(
+    def compute_mean_gaussian_params(
         self, gaussian_params: torch.Tensor
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Compute the new outer product, given the gaussian parameters and the new linear estimator (beta).
-        The outer product is computed on the CENTERED residuals resulting from the NEW beta estimation,
-        see docs/saem_implementation.md
+    ) -> torch.Tensor:
+        """Per-patient mean over chains, shape (nb_patients, nb_pdu). It stays per patient
+        because the design matrix differs between patients."""
+        return gaussian_params.mean(dim=0)
 
-        TODO: this is not textbook SAEM, it's not clear what motivated this eager beta update. Investigate whether
-        this yields better results in practice or whether it's an implementation error
-        """
-
-        # Ensure the cross_product was updated first
-        new_beta = (
-            torch.linalg.solve(self.gram_matrix, self.cross_product)
-            .squeeze(-1)
-            .to(device)
-        )
-        new_mu = (
-            torch.matmul(self.X, new_beta.unsqueeze(0).unsqueeze(-1))
-            .squeeze(-1)
-            .to(device)
-        )
-        residuals = gaussian_params - new_mu.unsqueeze(0)
-        residuals.unsqueeze_(-1)
-        outer_prod_centered = (
-            torch.matmul(residuals, residuals.transpose(-1, -2))
+    def compute_second_moment_gaussian(
+        self, gaussian_params: torch.Tensor
+    ) -> torch.Tensor:
+        """Sum over patients of psi_i @ psi_i^T, averaged over chains, shape (nb_pdu, nb_pdu)."""
+        return (
+            (gaussian_params.unsqueeze(-1) @ gaussian_params.unsqueeze(-2))
             .sum(dim=1)
             .mean(dim=0)
-            .to(device)
         )
-        return outer_prod_centered, new_beta
 
     def update(
-        self, new_gaussian_params: torch.Tensor, learning_rate: float
+        self,
+        new_gaussian_params: torch.Tensor,
+        learning_rate: float,
+        omega: torch.Tensor,
     ) -> MStepProposal:
-        """Given new values for the gaussian parameters, update the sufficient statistics and propose new estimates for beta and Omega, with stochastic approximation."""
+        """Update the sufficient statistics with stochastic approximation, then propose new
+        estimates for beta and Omega.
+
+        beta = (sum_i X_i^T Omega^-1 X_i)^-1 (sum_i X_i^T Omega^-1 E[psi_i])
+        Omega = 1/N sum_i E[(psi_i - mu_i)(psi_i - mu_i)^T], with mu_i = X_i beta
+
+        beta depends on Omega, so the current Omega is used (one ECM step) rather than
+        solving for both jointly.
+        """
         assert new_gaussian_params.shape == (
             self.nb_chains,
             self.nb_patients,
             self.nb_pdu,
         )
 
-        target_cross_product = self.compute_cross_product(new_gaussian_params)
-        self.cross_product = stochastic_approximation(
-            previous=self.cross_product,
-            new=target_cross_product,
+        self.mean_gaussian_params = stochastic_approximation(
+            previous=self.mean_gaussian_params,
+            new=self.compute_mean_gaussian_params(new_gaussian_params),
             learning_rate=learning_rate,
         )
-        target_outer_product, target_beta = self.compute_outer_product(
-            new_gaussian_params
-        )
-        self.outer_product = stochastic_approximation(
-            previous=self.outer_product,
-            new=target_outer_product,
+        self.second_moment_gaussian = stochastic_approximation(
+            previous=self.second_moment_gaussian,
+            new=self.compute_second_moment_gaussian(new_gaussian_params),
             learning_rate=learning_rate,
         )
-        # Propose a new value for Omega based on the outerproduct, scaling by the number of patients
-        target_omega = clamp_eigen_values(self.outer_product / self.nb_patients)
 
-        return MStepProposal(beta=target_beta, omega=target_omega)
+        # Omega^-1 X_i, through the Cholesky factor rather than an explicit inverse.
+        # Omega is symmetric, so X_i^T Omega^-1 = (Omega^-1 X_i)^T.
+        omega_inv_X = torch.cholesky_solve(self.X, torch.linalg.cholesky(omega))
+        weighted_gram_matrix = (self.X.mT @ omega_inv_X).sum(dim=0)
+        weighted_cross_product = (
+            omega_inv_X.mT @ self.mean_gaussian_params.unsqueeze(-1)
+        ).sum(dim=0)
+        beta = torch.linalg.solve(weighted_gram_matrix, weighted_cross_product).squeeze(
+            -1
+        )
+
+        # Expand sum_i (psi_i - mu_i)(psi_i - mu_i)^T in terms of the sufficient statistics
+        mu = (self.X @ beta.unsqueeze(-1)).squeeze(-1)
+        mu_times_mean = mu.T @ self.mean_gaussian_params
+        residual_second_moment = (
+            self.second_moment_gaussian - mu_times_mean - mu_times_mean.T + mu.T @ mu
+        )
+        target_omega = clamp_eigen_values(residual_second_moment / self.nb_patients)
+
+        return MStepProposal(beta=beta, omega=target_omega)

@@ -326,6 +326,7 @@ class PySaem:
             mstep_proposal = self.sufficient_statistics.update(
                 new_gaussian_params=self.mh_state.gaussian_params,
                 learning_rate=self.scheduler.stochastic_approximation_rate,
+                omega=self.model.omega_pop,
             )
             self.model.update_betas(mstep_proposal.beta)
             new_params = new_params._replace(beta=mstep_proposal.beta)

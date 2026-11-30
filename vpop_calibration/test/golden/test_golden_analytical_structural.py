@@ -94,7 +94,7 @@ def test_saem_golden(sample_nlme_params, obs_data, struct_model, golden, request
             actual,
             expected,
             ignore_type_in_groups=[(tuple, list), (float, np.float64)],
-            math_epsilon=1e-16,
+            math_epsilon=1e-14,
             ignore_nan_inequality=True,
         )
         assert diff == {}

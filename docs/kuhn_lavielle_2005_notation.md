@@ -19,7 +19,7 @@ article, so some mappings cover several code variables.
 | $\Gamma$ | Random-effects covariance matrix | `model.omega_pop` |
 | $\beta$ | Fixed parameters that do not enter $\phi_i$ | Primarily `model.log_mi` and `model.surv_coeffs` |
 | $\theta=(\beta,\mu,\Gamma,\sigma^2)$ | Complete population-level parameter vector | The fields assembled in `NlmeModelState` / `PopEstimates` |
-| $\widetilde S(y,\phi)$ and $s_k$ | Complete-data sufficient statistics and their running approximation | `optimizer.sufficient_statistics`, especially `cross_product` and `outer_product`; residual-error statistics are updated separately in `PySaem.step()` |
+| $\widetilde S(y,\phi)$ and $s_k$ | Complete-data sufficient statistics and their running approximation | `optimizer.sufficient_statistics`, especially `mean_gaussian_params` and `second_moment_gaussian`; residual-error statistics are updated separately in `PySaem.step()` |
 | $\gamma_k$ | Stochastic-approximation step size | `optimizer.scheduler.stochastic_approximation_rate` |
 | $\Pi_{\theta_k}$ and $M$ | MCMC transition kernel and number of transitions per SAEM iteration | Repeated calls to `mh_step(...)`; `config.nb_mcmc_transitions` |
 | $p(\phi\mid y;\theta_k)$ | Conditional target distribution used in the simulation step | `model.log_posterior_etas_all_patients(...)`, expressed in the equivalent centered `etas` coordinates |
