@@ -18,6 +18,7 @@
           openssl
           libz
           ruff
+          google-cloud-sdk # gcloud, for `gws auth setup`.
         ];
         shellHook = ''
           export LD_LIBRARY_PATH=${pkgs.stdenv.cc.cc.lib}/lib:${pkgs.libz}/lib
