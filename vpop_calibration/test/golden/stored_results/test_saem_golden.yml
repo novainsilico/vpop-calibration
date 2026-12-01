@@ -3,29 +3,29 @@ output:
     input_params:
       model_intrinsic:
         mi_1:
-          prior: 10.0
-      pdu:
+          initial_value: 10.0
+      random_effect_parameters:
         pdu_1:
-          prior: 10.0
-          prior_omega: 0.1
-          covariates:
+          initial_value: 10.0
+          initial_omega: 0.1
+          covariate_effects:
             foo:
               coef_name: coef_foo_pdu1
-              prior: 0.5
+              initial_value: 0.5
         pdu_2:
-          prior: 10.0
+          initial_value: 10.0
           constraint:
             low: 1.0
             high: 100.0
             transform: logit
             shift: 1.0
             scale: 99.0
-          prior_omega: 0.1
-          covariates:
+          initial_omega: 0.1
+          covariate_effects:
             foo:
               coef_name: coef_foo_pdu2
-              prior: 0.5
-      pdk:
+              initial_value: 0.5
+      covariates:
       - pdk_1
       error_model:
         out_1:
@@ -49,7 +49,7 @@ output:
       - 0.1
       mu_mi_init:
       - 2.302585092994046
-      covariate_names:
+      effect_covariate_names:
       - foo
       covariate_coeff_names:
       - coef_foo_pdu1
@@ -280,7 +280,7 @@ output:
           - 5.0
       nb_chains: 1
       nb_patients: 2
-      nb_pdu: 2
+      nb_random_effects: 2
       mean_gaussian_params:
       - - 2.4554320201460786
         - -2.54909622863567

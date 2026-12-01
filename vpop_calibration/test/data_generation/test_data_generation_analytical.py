@@ -67,12 +67,12 @@ def test_generate_training_data_from_analytical(structural_model, param_ranges):
 @pytest.fixture
 def param_distribs() -> dict:
     params = {
-        "pdu": {
-            "v": {"prior": 1, "prior_omega": 0.1},
-            "cl": {"prior": 0.01, "prior_omega": 0.1},
+        "random_effect_parameters": {
+            "v": {"initial_value": 1, "initial_omega": 0.1},
+            "cl": {"initial_value": 0.01, "initial_omega": 0.1},
         },
-        "model_intrinsic": {"ka": {"prior": 0.5}},
-        "pdk": [],
+        "model_intrinsic": {"ka": {"initial_value": 0.5}},
+        "covariates": [],
         "error_model": {"concentration": {"error_type": "additive", "initial_variance": 0.5}},
     }
     return params

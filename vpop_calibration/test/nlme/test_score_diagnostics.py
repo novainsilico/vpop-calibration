@@ -19,7 +19,7 @@ def test_score_samples_match_analytical_gradient(np_rng):
     y_ij ~ N(1, sigma^2), j = 1..n_i
 
     With phi_i fixed:
-    log p(y_i, phi_i; theta) = - n_pdu / 2 * log(2 pi) - 1/2 * log|Omega|
+    log p(y_i, phi_i; theta) = - nb_random_effects / 2 * log(2 pi) - 1/2 * log|Omega|
                                - 1/2 * eta_i^T Omega^-1 eta_i
                                - n_i / 2 * log(2 pi) - n_i / 2 * log(sigma^2)
                                - 1 / (2 sigma^2) * sum_j (y_ij - 1)^2
@@ -27,14 +27,14 @@ def test_score_samples_match_analytical_gradient(np_rng):
     seed_everything(0)
     input_params = MixedEffectParameters.model_validate(
         {
-            "model_intrinsic": {"mi_1": {"prior": 2.0}},
-            "pdu": {
+            "model_intrinsic": {"mi_1": {"initial_value": 2.0}},
+            "random_effect_parameters": {
                 "pdu_1": {
-                    "prior": 3.0,
-                    "prior_omega": 0.2,
-                    "covariates": {"c": {"coef_name": "beta_c", "prior": 0.3}},
+                    "initial_value": 3.0,
+                    "initial_omega": 0.2,
+                    "covariate_effects": {"c": {"coef_name": "beta_c", "initial_value": 0.3}},
                 },
-                "pdu_2": {"prior": 5.0, "prior_omega": 0.1},
+                "pdu_2": {"initial_value": 5.0, "initial_omega": 0.1},
             },
             "error_model": {
                 "out_1": {"error_type": "additive", "initial_variance": 0.5}
@@ -59,7 +59,7 @@ def test_score_samples_match_analytical_gradient(np_rng):
         dataset=ObsData(DataFrame(df)),
         input_params=input_params,
     )
-    # correlation of 0.5 between the two PDUs
+    # correlation of 0.5 between the two random-effect parameters
     omega = model.omega_pop.clone()
     omega[0, 1] = omega[1, 0] = 0.5 * torch.sqrt(omega[0, 0] * omega[1, 1])
     model.set_current_parameters(model.current_params._replace(omega=omega))

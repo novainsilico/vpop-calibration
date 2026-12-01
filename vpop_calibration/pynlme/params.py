@@ -45,23 +45,23 @@ def transform_param(x: float, const: Constraint) -> float:
 
 class PopulationParameter(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    # a priori value for the parameter in the physical scale (i.e. untransformed)
+    # initial value for the parameter in the physical scale (i.e. untransformed)
     # its log (or logit if transformed) is used as the starting mean of the underlying
     # random effects distribution
-    prior: float = Field(ge=0)
+    initial_value: float = Field(ge=0)
     constraint: Constraint = Constraint()
 
     @model_validator(mode="after")
     def check_bounds(self) -> Self:
-        if self.constraint.low is not None and self.prior < self.constraint.low:
-            raise ValueError("Prior value cannot be lower than lower bound.")
-        if self.constraint.high is not None and self.prior > self.constraint.high:
-            raise ValueError("Prior value cannot be larger than higher bound.")
+        if self.constraint.low is not None and self.initial_value < self.constraint.low:
+            raise ValueError("Initial value cannot be lower than lower bound.")
+        if self.constraint.high is not None and self.initial_value > self.constraint.high:
+            raise ValueError("Initial value cannot be larger than higher bound.")
         return self
 
     @property
-    def tansformed_prior(self) -> float:
-        return transform_param(self.prior, self.constraint)
+    def transformed_initial_value(self) -> float:
+        return transform_param(self.initial_value, self.constraint)
 
 
 class ModelIntrinsicParam(PopulationParameter):
@@ -69,22 +69,22 @@ class ModelIntrinsicParam(PopulationParameter):
     pass
 
 
-class Covariate(BaseModel):
+class CovariateEffect(BaseModel):
     model_config = ConfigDict(extra="forbid")
     coef_name: str
-    prior: float
+    initial_value: float
 
 
-# A PatientDescriptorUnknown (PDU) is a PopulationParameter with an omega prior and some covariates
-class PatientDescriptorUnknown(PopulationParameter):
-    # a priori VARIANCE of the log (or logit if constraints) of the parameter
-    prior_omega: float = Field(ge=0)
-    # optional covariate coefficients, see docs/nlme_model.md
-    covariates: Optional[dict[str, Covariate]] = None
+# A RandomEffectParameter is a PopulationParameter with inter-individual variability (an initial omega) and optional covariate effects
+class RandomEffectParameter(PopulationParameter):
+    # initial VARIANCE of the log (or logit if constraints) of the parameter
+    initial_omega: float = Field(ge=0)
+    # optional covariate effects, see docs/nlme_model.md
+    covariate_effects: Optional[dict[str, CovariateEffect]] = None
 
     @property
-    def transformed_prior(self) -> float:
-        return transform_param(self.prior, self.constraint)
+    def transformed_initial_value(self) -> float:
+        return transform_param(self.initial_value, self.constraint)
 
 
 ErrorType = Literal["additive", "proportional", "combined", "survival"]
@@ -155,7 +155,7 @@ class ErrorModel(BaseModel):
 
 class GaussianParameter(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    prior: float
+    initial_value: float
 
 
 class TimeToEvent(BaseModel):
@@ -169,8 +169,8 @@ class MixedEffectParameters(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     model_intrinsic: dict[str, ModelIntrinsicParam] = {}
-    pdu: dict[str, PatientDescriptorUnknown] = {}
-    pdk: list[str] = []
+    random_effect_parameters: dict[str, RandomEffectParameter] = {}
+    covariates: list[str] = []
     error_model: dict[str, ErrorModel]
     time_to_event: TimeToEvent | None = None
 
@@ -179,7 +179,7 @@ class MixedEffectParameters(BaseModel):
     beta_names: list[str] = []
     omega_init: list[float] = []
     mu_mi_init: list[float] = []
-    covariate_names: list[str] = []
+    effect_covariate_names: list[str] = []
     covariate_coeff_names: list[str] = []
     surv_coeff_init: list[float] = []
     surv_coeff_names: list[str] = []
@@ -187,9 +187,9 @@ class MixedEffectParameters(BaseModel):
     @model_validator(mode="after")
     def check_param_uniqueness(self) -> Self:
         unique_param_lists = [
-            self.pdu_names,
+            self.random_effect_names,
             self.mi_names,
-            self.pdk,
+            self.covariates,
             self.covariate_coeff_names,
         ]
         for i, params1 in enumerate(unique_param_lists):
@@ -199,13 +199,13 @@ class MixedEffectParameters(BaseModel):
                     raise ValueError(
                         f"Some parameters are defined multiple times: {intersect}"
                     )
-        # Covariates are data columns, not parameters: a known patient descriptor may
-        # be used both as a PDK (structural model input) and as a covariate (design
+        # Covariates are data columns, not parameters: a covariate may be
+        # used both as a structural model input and in a covariate effect (design
         # matrix input). It must however not clash with an estimated parameter name.
         estimated_names = set(
-            self.pdu_names + self.mi_names + self.covariate_coeff_names
+            self.random_effect_names + self.mi_names + self.covariate_coeff_names
         )
-        intersect = estimated_names.intersection(self.covariate_names)
+        intersect = estimated_names.intersection(self.effect_covariate_names)
         if intersect != set():
             raise ValueError(
                 f"Some covariates share their name with a model parameter: {intersect}"
@@ -217,8 +217,8 @@ class MixedEffectParameters(BaseModel):
         return list(self.model_intrinsic.keys())
 
     @property
-    def pdu_names(self) -> list[str]:
-        return list(self.pdu.keys())
+    def random_effect_names(self) -> list[str]:
+        return list(self.random_effect_parameters.keys())
 
     @property
     def continuous_output_names(self) -> list[str]:
@@ -248,7 +248,7 @@ class MixedEffectParameters(BaseModel):
 
     @property
     def descriptors(self) -> list[str]:
-        return self.mi_names + self.pdu_names + self.pdk
+        return self.mi_names + self.random_effect_names + self.covariates
 
     def model_post_init(self, context: Any) -> None:
         covariate_set = set()
@@ -256,27 +256,27 @@ class MixedEffectParameters(BaseModel):
         self.beta_names = []
         self.omega_init = []
         self.covariate_coeff_names = []
-        for pdu_name, pdu_val in self.pdu.items():
-            self.beta_names.append(pdu_name)
-            self.beta_init.append(pdu_val.transformed_prior)
-            self.omega_init.append(pdu_val.prior_omega)
-            if pdu_val.covariates is not None:
-                for cov_name, cov_val in pdu_val.covariates.items():
+        for random_effect_name, random_effect in self.random_effect_parameters.items():
+            self.beta_names.append(random_effect_name)
+            self.beta_init.append(random_effect.transformed_initial_value)
+            self.omega_init.append(random_effect.initial_omega)
+            if random_effect.covariate_effects is not None:
+                for cov_name, cov_val in random_effect.covariate_effects.items():
                     covariate_set.add(cov_name)
                     self.beta_names.append(cov_val.coef_name)
-                    self.beta_init.append(cov_val.prior)
+                    self.beta_init.append(cov_val.initial_value)
                     self.covariate_coeff_names.append(cov_val.coef_name)
-        self.covariate_names = list(covariate_set)
+        self.effect_covariate_names = list(covariate_set)
 
         self.mu_mi_init = []
         for _, mi_val in self.model_intrinsic.items():
-            self.mu_mi_init.append(mi_val.tansformed_prior)
+            self.mu_mi_init.append(mi_val.transformed_initial_value)
 
         self.surv_coeff_init = []
         self.surv_coeff_names = []
         if self.time_to_event is not None:
             for name, param in self.time_to_event.coefficients.items():
-                self.surv_coeff_init.append(param.prior)
+                self.surv_coeff_init.append(param.initial_value)
                 self.surv_coeff_names.append(name)
 
     def validate_data(self, data: ObsData) -> None:
@@ -284,7 +284,7 @@ class MixedEffectParameters(BaseModel):
 
         This effectively checks that the supplied columns contain the necessary covariates, and the output names are consistent.
         """
-        descriptors_known_params = set(self.pdk + self.covariate_names)
+        descriptors_known_params = set(self.covariates + self.effect_covariate_names)
         assert set(data.descriptors_known) == set(
             descriptors_known_params
         ), f"Discrepancy between descriptor set and data set columns. The data set informs \n{data.descriptors_known}\n The input parameters inform\n{descriptors_known_params}"

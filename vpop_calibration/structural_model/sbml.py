@@ -20,7 +20,7 @@ def simulate_rr_single_patient(
 ) -> pd.DataFrame:
     patient_id, patient_overrides = input
     rr.resetToOrigin()
-    # Sets patient overrides (MI, PDK and PDU) as starting values.
+    # Sets patient overrides (MI, covariates and random-effect parameters) as starting values.
     # The important subtlety here is buried in the docs of libroadrunner
     # rr.setValues({"k": 1}) only sets the value of parameter k but that won't
     # impact another construct referencing "k" through an initial assignment.

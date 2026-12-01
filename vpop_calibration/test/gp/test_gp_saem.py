@@ -10,17 +10,17 @@ from vpop_calibration.model.gp import GP
 @pytest.fixture
 def sample_nlme_params() -> dict:
     input = {
-        "model_intrinsic": {"k3": {"prior": 10.0}},
-        "pdu": {
+        "model_intrinsic": {"k3": {"initial_value": 10.0}},
+        "random_effect_parameters": {
             "k1": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
-                "covariates": {"foo": {"coef_name": "coef_foo_pdu1", "prior": 0.5}},
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
+                "covariate_effects": {"foo": {"coef_name": "coef_foo_pdu1", "initial_value": 0.5}},
             },
             "k2": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
-                "covariates": {"foo": {"coef_name": "coef_foo_pdu2", "prior": 0.5}},
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
+                "covariate_effects": {"foo": {"coef_name": "coef_foo_pdu2", "initial_value": 0.5}},
                 "constraint": {"low": 1.0, "high": 100.0},
             },
         },
@@ -28,7 +28,7 @@ def sample_nlme_params() -> dict:
             "s1": {"error_type": "additive", "initial_variance": 0.1},
             "s2": {"error_type": "proportional", "initial_variance": 0.5},
         },
-        "pdk": [],
+        "covariates": [],
     }
     return input
 

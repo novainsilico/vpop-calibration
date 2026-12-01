@@ -1,22 +1,22 @@
 output:
   statistical_model:
     input_params:
-      pdu:
+      random_effect_parameters:
         x_1:
-          prior: 10.0
-          prior_omega: 3.0
+          initial_value: 10.0
+          initial_omega: 3.0
         x_2:
-          prior: 10.0
-          prior_omega: 3.0
+          initial_value: 10.0
+          initial_omega: 3.0
         x_3:
-          prior: 10.0
-          prior_omega: 3.0
+          initial_value: 10.0
+          initial_omega: 3.0
         x_4:
-          prior: 10.0
-          prior_omega: 3.0
+          initial_value: 10.0
+          initial_omega: 3.0
         x_5:
-          prior: 10.0
-          prior_omega: 3.0
+          initial_value: 10.0
+          initial_omega: 3.0
       error_model:
         y_1:
           error_type: additive
@@ -13346,7 +13346,7 @@ output:
           - 1.0
       nb_chains: 1
       nb_patients: 100
-      nb_pdu: 5
+      nb_random_effects: 5
       mean_gaussian_params:
       - - -0.15873773955239578
         - -0.5658649893603657

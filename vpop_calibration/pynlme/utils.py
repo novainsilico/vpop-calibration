@@ -1,5 +1,5 @@
 from vpop_calibration.pynlme.params import (
-    PatientDescriptorUnknown,
+    RandomEffectParameter,
     ModelIntrinsicParam,
     Constraint,
     TransformFunction,
@@ -14,7 +14,7 @@ import numpy as np
 
 
 def init_transform_tensors(
-    param_dict: dict[str, PatientDescriptorUnknown] | dict[str, ModelIntrinsicParam],
+    param_dict: dict[str, RandomEffectParameter] | dict[str, ModelIntrinsicParam],
     param_names: list[str],
 ) -> tuple[dict[str, torch.Tensor], torch.Tensor, torch.Tensor]:
     """Extract transform functions and parameters (scale and shift) into tensors for efficient gaussian parameters transformation."""
@@ -54,7 +54,7 @@ def init_transform_tensors(
 
 
 def init_transform_function(
-    param_dict: dict[str, PatientDescriptorUnknown] | dict[str, ModelIntrinsicParam],
+    param_dict: dict[str, RandomEffectParameter] | dict[str, ModelIntrinsicParam],
     param_names: list[str],
 ) -> Callable:
 

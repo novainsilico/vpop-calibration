@@ -30,7 +30,7 @@ The article's $\theta$ should not be confused with tensors named `theta` in the
 code: those tensors contain individual physical model parameters. Likewise,
 the article models $\phi_i$ directly as Gaussian, whereas the implementation
 calls this representation `gaussian_params` and may transform it to constrained
-physical PDU values before evaluating the structural model.
+physical values of the random-effect parameters before evaluating the structural model.
 
 Reference: E. Kuhn and M. Lavielle (2005), *Computational Statistics & Data
 Analysis* 49, 1020–1038, <https://doi.org/10.1016/j.csda.2004.07.002>.

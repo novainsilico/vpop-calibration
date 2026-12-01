@@ -53,15 +53,15 @@ def obs_data(np_rng) -> pd.DataFrame:
 @pytest.fixture
 def sample_nlme_params() -> dict:
     input = {
-        "model_intrinsic": {"k_a": {"prior": 10.0}},
-        "pdu": {
+        "model_intrinsic": {"k_a": {"initial_value": 10.0}},
+        "random_effect_parameters": {
             "k_12": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
             },
             "k_21": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
             },
         },
         "error_model": {
@@ -69,7 +69,7 @@ def sample_nlme_params() -> dict:
             "A1": {"error_type": "additive", "initial_variance": 0.5},
             "A2": {"error_type": "additive", "initial_variance": 0.5},
         },
-        "pdk": ["k_el"],
+        "covariates": ["k_el"],
     }
     return input
 

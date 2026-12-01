@@ -23,12 +23,12 @@ class MStepState:
         design_matrix: torch.Tensor,
         nb_chains: int,
         nb_patients: int,
-        nb_pdu: int,
+        nb_random_effects: int,
     ):
         self.X = design_matrix
         self.nb_chains = nb_chains
         self.nb_patients = nb_patients
-        self.nb_pdu = nb_pdu
+        self.nb_random_effects = nb_random_effects
 
     @classmethod
     def from_init_gaussian_params(
@@ -36,20 +36,20 @@ class MStepState:
         design_matrix: torch.Tensor,
         nb_chains: int,
         nb_patients: int,
-        nb_pdu: int,
+        nb_random_effects: int,
         init_gaussian_params: torch.Tensor,
     ) -> "MStepState":
         instance = cls(
             design_matrix=design_matrix,
             nb_chains=nb_chains,
             nb_patients=nb_patients,
-            nb_pdu=nb_pdu,
+            nb_random_effects=nb_random_effects,
         )
 
         assert init_gaussian_params.shape == (
             instance.nb_chains,
             instance.nb_patients,
-            instance.nb_pdu,
+            instance.nb_random_effects,
         )
         instance.mean_gaussian_params = instance.compute_mean_gaussian_params(
             init_gaussian_params
@@ -64,7 +64,7 @@ class MStepState:
             "design_matrix": self.X.detach().cpu().numpy().tolist(),
             "nb_chains": self.nb_chains,
             "nb_patients": self.nb_patients,
-            "nb_pdu": self.nb_pdu,
+            "nb_random_effects": self.nb_random_effects,
             "mean_gaussian_params": self.mean_gaussian_params.detach()
             .cpu()
             .numpy()
@@ -83,7 +83,7 @@ class MStepState:
             ),
             nb_chains=state_dict["nb_chains"],
             nb_patients=state_dict["nb_patients"],
-            nb_pdu=state_dict["nb_pdu"],
+            nb_random_effects=state_dict["nb_random_effects"],
         )
         # State dicts saved before the GLS M-step stored `cross_product` and `outer_product`,
         # which have different shapes and meanings: they fail here with a KeyError.
@@ -110,14 +110,14 @@ class MStepState:
     def compute_mean_gaussian_params(
         self, gaussian_params: torch.Tensor
     ) -> torch.Tensor:
-        """Per-patient mean over chains, shape (nb_patients, nb_pdu). It stays per patient
+        """Per-patient mean over chains, shape (nb_patients, nb_random_effects). It stays per patient
         because the design matrix differs between patients."""
         return gaussian_params.mean(dim=0)
 
     def compute_second_moment_gaussian(
         self, gaussian_params: torch.Tensor
     ) -> torch.Tensor:
-        """Sum over patients of psi_i @ psi_i^T, averaged over chains, shape (nb_pdu, nb_pdu)."""
+        """Sum over patients of psi_i @ psi_i^T, averaged over chains, shape (nb_random_effects, nb_random_effects)."""
         return (
             (gaussian_params.unsqueeze(-1) @ gaussian_params.unsqueeze(-2))
             .sum(dim=1)
@@ -142,7 +142,7 @@ class MStepState:
         assert new_gaussian_params.shape == (
             self.nb_chains,
             self.nb_patients,
-            self.nb_pdu,
+            self.nb_random_effects,
         )
 
         self.mean_gaussian_params = stochastic_approximation(

@@ -48,19 +48,19 @@ output:
       input_params:
         model_intrinsic:
           mi_1:
-            prior: 0.015
+            initial_value: 0.015
           mi_2:
-            prior: 0.25
+            initial_value: 0.25
           mi_3:
-            prior: 0.08
+            initial_value: 0.08
           mi_4:
-            prior: 0.2
+            initial_value: 0.2
           mi_5:
-            prior: 0.12
-        pdu:
+            initial_value: 0.12
+        random_effect_parameters:
           amplitude:
-            prior: 1.5
-            prior_omega: 0.25
+            initial_value: 1.5
+            initial_omega: 0.25
         error_model:
           signal:
             error_type: additive
@@ -10058,7 +10058,7 @@ output:
         - - - 1.0
         nb_chains: 5
         nb_patients: 60
-        nb_pdu: 1
+        nb_random_effects: 1
         mean_gaussian_params:
         - - 0.40129461162312025
         - - 0.7671951967396456

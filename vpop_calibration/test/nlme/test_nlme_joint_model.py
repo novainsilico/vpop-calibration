@@ -16,17 +16,17 @@ from vpop_calibration.saem.config import SaemConfigDict
 @pytest.fixture
 def sample_nlme_params() -> MixedEffectParameters:
     input = {
-        "model_intrinsic": {"mi_1": {"prior": 10.0}},
-        "pdu": {
+        "model_intrinsic": {"mi_1": {"initial_value": 10.0}},
+        "random_effect_parameters": {
             "pdu_1": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
-                "covariates": {"foo": {"coef_name": "coef_foo_pdu1", "prior": 0.5}},
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
+                "covariate_effects": {"foo": {"coef_name": "coef_foo_pdu1", "initial_value": 0.5}},
             },
             "pdu_2": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
-                "covariates": {"foo": {"coef_name": "coef_foo_pdu2", "prior": 0.5}},
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
+                "covariate_effects": {"foo": {"coef_name": "coef_foo_pdu2", "initial_value": 0.5}},
                 "constraint": {"low": 1.0, "high": 100.0},
             },
         },
@@ -34,10 +34,10 @@ def sample_nlme_params() -> MixedEffectParameters:
             "out_1": {"error_type": "additive", "initial_variance": 0.1},
             "out_2": {"error_type": "proportional", "initial_variance": 0.5},
         },
-        "pdk": ["pdk_1"],
+        "covariates": ["pdk_1"],
         "time_to_event": {
             "hazard_name": "hz",
-            "coefficients": {"beta_0": {"prior": -0.5}},
+            "coefficients": {"beta_0": {"initial_value": -0.5}},
         },
     }
     return MixedEffectParameters.model_validate(input)

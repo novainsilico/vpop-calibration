@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.0.0] - 2026-12-01
+
+### Changed
+
+- Breaking: the input parameters use the standard NLME terms. There are no aliases: rename the keys of existing input parameters and saved models.
+  - `prior` → `initial_value`, and `prior_omega` → `initial_omega`. These values only start the optimizer: they are not Bayesian priors.
+  - `pdu` → `random_effect_parameters`, and the `PatientDescriptorUnknown` class → `RandomEffectParameter`.
+  - `pdk` → `covariates`: the covariates that the structural model uses as inputs.
+  - `covariates` of a random-effect parameter → `covariate_effects`, and the `Covariate` class → `CovariateEffect`.
+- The code, plots, messages, docs, and notebooks use the same terms. `PriorVisualizer` is now `InitialValueVisualizer`.
+- Docs: model intrinsic (MI) parameters are described as non-variable parameters, and the additive error model is no longer called the most common case.
+
 ## [4.7.8] - 2026-11-06
 
 ### Modified

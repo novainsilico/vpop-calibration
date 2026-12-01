@@ -11,17 +11,17 @@ from pandera.typing import DataFrame
 @pytest.fixture
 def sample_nlme_params() -> dict:
     input = {
-        "model_intrinsic": {"mi_1": {"prior": 10.0}},
-        "pdu": {
+        "model_intrinsic": {"mi_1": {"initial_value": 10.0}},
+        "random_effect_parameters": {
             "pdu_1": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
-                "covariates": {"foo": {"coef_name": "coef_foo_pdu1", "prior": 0.5}},
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
+                "covariate_effects": {"foo": {"coef_name": "coef_foo_pdu1", "initial_value": 0.5}},
             },
             "pdu_2": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
-                "covariates": {"foo": {"coef_name": "coef_foo_pdu2", "prior": 0.5}},
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
+                "covariate_effects": {"foo": {"coef_name": "coef_foo_pdu2", "initial_value": 0.5}},
                 "constraint": {"low": 1.0, "high": 100.0},
             },
         },
@@ -29,7 +29,7 @@ def sample_nlme_params() -> dict:
             "out_1": {"error_type": "additive", "initial_variance": 0.1},
             "out_2": {"error_type": "proportional", "initial_variance": 0.5},
         },
-        "pdk": ["pdk_1"],
+        "covariates": ["pdk_1"],
     }
     return input
 
@@ -55,7 +55,7 @@ def obs_data(np_rng) -> ObsData:
 
 def test_nlme_params(sample_nlme_params, obs_data):
     nlme_params = MixedEffectParameters.model_validate(sample_nlme_params)
-    assert nlme_params.pdu_names == ["pdu_1", "pdu_2"]
+    assert nlme_params.random_effect_names == ["pdu_1", "pdu_2"]
     assert nlme_params.mi_names == ["mi_1"]
     assert nlme_params.beta_names == [
         "pdu_1",
@@ -63,28 +63,28 @@ def test_nlme_params(sample_nlme_params, obs_data):
         "pdu_2",
         "coef_foo_pdu2",
     ]
-    transformed_prior_pdu1 = np.log(10.0)
+    transformed_initial_value_pdu1 = np.log(10.0)
     shifted_pdu2 = (10.0 - 1.0) / (100.0 - 1.0)
-    transformed_prior_pdu2 = np.log(shifted_pdu2 / (1 - shifted_pdu2))
+    transformed_initial_value_pdu2 = np.log(shifted_pdu2 / (1 - shifted_pdu2))
     assert nlme_params.beta_init == [
-        transformed_prior_pdu1,
+        transformed_initial_value_pdu1,
         0.5,
-        transformed_prior_pdu2,
+        transformed_initial_value_pdu2,
         0.5,
     ]
-    assert nlme_params.covariate_names == ["foo"]
-    assert nlme_params.pdk == ["pdk_1"]
+    assert nlme_params.effect_covariate_names == ["foo"]
+    assert nlme_params.covariates == ["pdk_1"]
 
     nlme_params.validate_data(obs_data)
 
 
 def test_duplicate_names():
     input1 = {
-        "model_intrinsic": {"foo": {"prior": 10.0}},
-        "pdu": {
+        "model_intrinsic": {"foo": {"initial_value": 10.0}},
+        "random_effect_parameters": {
             "foo": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
             },
         },
         "error_model": {
@@ -93,29 +93,29 @@ def test_duplicate_names():
     }
 
     input2 = {
-        "pdu": {
+        "random_effect_parameters": {
             "foo": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
             },
         },
         "error_model": {
             "out_1": {"error_type": "additive", "initial_variance": 0.1},
         },
-        "pdk": ["foo"],
+        "covariates": ["foo"],
     }
 
-    # A covariate cannot share its name with a PDU...
+    # A covariate cannot share its name with a random-effect parameter...
     input3 = {
-        "pdu": {
+        "random_effect_parameters": {
             "pdu_1": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
-                "covariates": {"pdu_2": {"coef_name": "coef_pdu2_pdu1", "prior": 0.5}},
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
+                "covariate_effects": {"pdu_2": {"coef_name": "coef_pdu2_pdu1", "initial_value": 0.5}},
             },
             "pdu_2": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
             },
         },
         "error_model": {
@@ -125,12 +125,12 @@ def test_duplicate_names():
 
     # ... nor with a model intrinsic parameter...
     input4 = {
-        "model_intrinsic": {"foo": {"prior": 10.0}},
-        "pdu": {
+        "model_intrinsic": {"foo": {"initial_value": 10.0}},
+        "random_effect_parameters": {
             "pdu_1": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
-                "covariates": {"foo": {"coef_name": "coef_foo_pdu1", "prior": 0.5}},
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
+                "covariate_effects": {"foo": {"coef_name": "coef_foo_pdu1", "initial_value": 0.5}},
             },
         },
         "error_model": {
@@ -140,16 +140,16 @@ def test_duplicate_names():
 
     # ... nor with a covariate coefficient
     input5 = {
-        "pdu": {
+        "random_effect_parameters": {
             "pdu_1": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
-                "covariates": {"foo": {"coef_name": "bar", "prior": 0.5}},
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
+                "covariate_effects": {"foo": {"coef_name": "bar", "initial_value": 0.5}},
             },
             "pdu_2": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
-                "covariates": {"bar": {"coef_name": "coef_bar_pdu2", "prior": 0.5}},
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
+                "covariate_effects": {"bar": {"coef_name": "coef_bar_pdu2", "initial_value": 0.5}},
             },
         },
         "error_model": {
@@ -162,24 +162,24 @@ def test_duplicate_names():
             _params = MixedEffectParameters.model_validate(input)
 
 
-def test_pdk_as_covariate():
-    """A known patient descriptor can be both a PDK and a covariate."""
+def test_covariate_as_input_and_effect():
+    """A covariate can be both a structural model input and in a covariate effect."""
     input = {
-        "pdu": {
+        "random_effect_parameters": {
             "pdu_1": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
-                "covariates": {"foo": {"coef_name": "coef_foo_pdu1", "prior": 0.5}},
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
+                "covariate_effects": {"foo": {"coef_name": "coef_foo_pdu1", "initial_value": 0.5}},
             },
         },
         "error_model": {
             "out_1": {"error_type": "additive", "initial_variance": 0.1},
         },
-        "pdk": ["foo"],
+        "covariates": ["foo"],
     }
     params = MixedEffectParameters.model_validate(input)
-    assert params.pdk == ["foo"]
-    assert params.covariate_names == ["foo"]
+    assert params.covariates == ["foo"]
+    assert params.effect_covariate_names == ["foo"]
 
 
 def test_state_dict(sample_nlme_params):

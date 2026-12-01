@@ -44,16 +44,16 @@ def state_parameters(model: StatisticalModel) -> dict[str, tuple[str, tuple, flo
     residual_var = state.res_var
     entries = []
     for k, name in enumerate(model.beta_names):
-        if name in model.pdu_names:
-            transform = model.input_params.pdu[name].constraint.transform
+        if name in model.random_effect_names:
+            transform = model.input_params.random_effect_parameters[name].constraint.transform
             entries.append((f"{transform}_{name}", "beta", (k,), True))
         else:
             entries.append((name, "beta", (k,), False))
-    for row in range(model.nb_pdu):
+    for row in range(model.nb_random_effects):
         for col in range(row + 1):
-            name = f"omega_{model.pdu_names[row]}"
+            name = f"omega_{model.random_effect_names[row]}"
             if col != row:
-                name += f"_{model.pdu_names[col]}"
+                name += f"_{model.random_effect_names[col]}"
             entries.append((name, "omega", (row, col), False))
     for k, name in enumerate(model.mi_names):
         transform = model.input_params.model_intrinsic[name].constraint.transform
@@ -112,7 +112,7 @@ def complete_log_likelihood(model, state, gaussian_params, predictions):
         predictions, _ = model.predict_all_patients(model_inputs)
     etas = gaussian_params - model.full_design_matrix @ state.beta
     log_prior_etas_term = torch.distributions.MultivariateNormal(
-        loc=torch.zeros(model.nb_pdu, device=device, dtype=default_dtype),
+        loc=torch.zeros(model.nb_random_effects, device=device, dtype=default_dtype),
         covariance_matrix=state.omega,
     ).log_prob(etas)
     log_likelihood_observation_term = log_likelihood_observation(
@@ -196,10 +196,10 @@ class ModelDiagnostics:
         assert map_physical_params.shape == (
             1,
             self.model.nb_patients,
-            self.model.nb_pdu + self.model.nb_mi,
+            self.model.nb_random_effects + self.model.nb_mi,
         ), f"{map_physical_params.shape}"
 
-        # Assemble the thetas by adding the PDKs
+        # Assemble the thetas by adding the covariates
         theta = self.model.convert_physical_to_thetas_all_patients(
             physical_params=map_physical_params
         )
@@ -482,7 +482,7 @@ class ModelDiagnostics:
 
     def report_shrinkage(self, nb_samples: int = 50) -> None:
         self.compute_shrinkage(nb_samples=nb_samples)
-        parameter_names = self.model.pdu_names
+        parameter_names = self.model.random_effect_names
         shrinkage_percent = self.shrinkage.detach().cpu().numpy() * 100
         shrinkage_df = pd.DataFrame(
             [shrinkage_percent],

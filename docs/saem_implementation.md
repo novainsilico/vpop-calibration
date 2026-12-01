@@ -8,7 +8,7 @@ In order to run SAEM, the following elements are necessary
 
 - an NLME model (implemented as described in the [dedicated note](./nlme_model.md))
 - a data set, containing observations for each patient of the NLME model
-- prior estimates, or guesses, regarding the distribution parameters of the NLME model
+- initial values, or guesses, of the distribution parameters of the NLME model. They only start the optimizer: they are not Bayesian priors.
 
 > [!TIP] Implementation:
 > The `PySaem` class implements the optimizer that allows to run SAEM. The source code is available in [optimizer.py](../vpop_calibration/saem/optimizer.py)
@@ -38,7 +38,7 @@ n&\text{: number of patients,}
 \end{align*}
 ```
 
-For patient $i$, the PDU parameters $\phi_i$ are assumed to take the following form:
+For patient $i$, the random-effect parameters $\phi_i$ are assumed to take the following form:
 
 ```math
 \log \phi_i = X_i \beta + \eta_i \tag{1}
@@ -54,7 +54,7 @@ SAEM keeps track of the following throughout its iterations, here $k$ denotes th
 \beta_k&\text{: current estimate of population effects,} \\
 \eta^{(k)}&\text{: current individual random effects,} \\
 \Omega_k&\text{: current random effects covariance matrix,} \\
-\phi^{(k)} & \text{: current PDU estimates,} \\
+\phi^{(k)} & \text{: current random-effect parameter estimates,} \\
 \psi_k&\text{: current fixed effects,} \\
 \sigma_k^2&\text{: current estimate of the variance of the measurement error noise, later referred to as residual variance} \\
 s_{i,k}^{\text{mean}}&\text{: current stochastic approximation of the expectation of } \log \phi_i \text{ (one per patient),} \\
@@ -75,7 +75,7 @@ The simulation step consists of drawing new random effects from their current co
 ```
 Because direct sampling is generally intractable, the implementation approximates it using an MCMC procedure that applies Metropolis-Hastings transitions, starting from $\eta^{(k)}$ and targeting this conditional distribution (see the `mh_step()` function in [metropolis_hastings.py](../vpop_calibration/metropolis_hastings.py)).
 
-The PDU parameters $\phi^{(k+1)}$ corresponding to the sampled random effects are computed via (1) using $\beta_k$.
+The random-effect parameters $\phi^{(k+1)}$ corresponding to the sampled random effects are computed via (1) using $\beta_k$.
 
 #### 1.2 Stochastic approximation
 
@@ -167,7 +167,7 @@ During the smoothing phase, this decay limiter is disabled and
 
 #### 2.3 Model intrinsic and survival coefficients $\psi$ update
 
-The MI parameters target is computed by maximizing the complete-data log-likelihood, all the random effects remaining fixed.
+The model intrinsic (MI) parameters are non-variable parameters: individual parameters whose variability is fixed to zero, so that all patients share the same value. Their target is computed by maximizing the complete-data log-likelihood, all the random effects remaining fixed.
 
 ```math
 \hat \psi^{k+1} = \underset{\psi}{\arg \max} \,\ell_c (\Theta; \mathbf y, \eta)

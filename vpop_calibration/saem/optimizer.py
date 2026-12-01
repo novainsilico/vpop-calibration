@@ -74,7 +74,7 @@ class PySaem:
         init_likelihood = torch.tensor([0.0], device=device, dtype=default_dtype)
         # Initialize the step size by incorporating problem dimension
         init_step_size = self.config.init_step_size_unscaled / np.sqrt(
-            self.model.nb_pdu
+            self.model.nb_random_effects
         )
         fixed_effects_loss = torch.tensor(np.nan, device=device, dtype=default_dtype)
         # Initialize the Metropolis Hastings state variables
@@ -101,7 +101,7 @@ class PySaem:
             init_gaussian_params=output.gaussian_params,
             nb_chains=self.model.nb_chains,
             nb_patients=self.model.nb_patients,
-            nb_pdu=self.model.nb_pdu,
+            nb_random_effects=self.model.nb_random_effects,
         )
 
     def get_state_dict(self) -> dict[str, Any]:
@@ -376,7 +376,7 @@ class PySaem:
             iteration=self.scheduler.iteration,
             estimates=new_estimates,
             beta_names=self.model.beta_names,
-            pdu_names=self.model.pdu_names,
+            random_effect_names=self.model.random_effect_names,
             covariate_coeff_names=self.model.covariate_coeff_names,
             mi_names=self.model.mi_names,
             surv_coeffs_names=self.model.surv_coeff_names,

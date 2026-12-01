@@ -47,9 +47,9 @@ def test_generate_training_data_from_simwork(structural_model, param_ranges):
 @pytest.fixture
 def param_distribs() -> dict:
     params = {
-        "pdu": {
-            "k_12": {"prior": 1, "prior_omega": 0.1},
-            "k_21": {"prior": 0.01, "prior_omega": 0.1},
+        "random_effect_parameters": {
+            "k_12": {"initial_value": 1, "initial_omega": 0.1},
+            "k_21": {"initial_value": 0.01, "initial_omega": 0.1},
         },
         "error_model": {
             "A0": {"error_type": "additive", "initial_variance": 0.5},

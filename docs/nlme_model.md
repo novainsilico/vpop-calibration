@@ -32,14 +32,14 @@ For the moment, four instances can be used:
 
 The patient descriptors $\theta_i$ are divided in 4 groups:
 
-- PDK: patient descriptors known, denoted as $\nu_i$. These are parameters informed by the data set, which are used by the structural model directly. Their value is known for each patient.
-- PDU: patient descriptors unknown, denoted as $\phi_i$. These are parameters with inter-individual variability. Their distribution is unknown (to be calibrated).
-- Covariates: similarly to PDK, these are informed by the data. However, they are not used by the structural model, instead their effect is incorporated inside the statistical model.
+- Covariates, denoted as $\nu_i$. These are informed by the data set, which gives their value for each patient. The structural model uses them directly as inputs (`covariates` in the input parameters).
+- Random-effect parameters, denoted as $\phi_i$. These are parameters with inter-individual variability. Their distribution is unknown (to be calibrated).
+- Covariate effects: a covariate of the data set may also influence a random-effect parameter. Its effect is incorporated inside the statistical model (`covariate_effects` of a random-effect parameter), and the structural model does not need to use it.
 - MI: Model intrinsic, denoted as $\psi_i$. These are parameters which are assumed to be constant in the population, but their value is unknown (to be calibrated).
 
-#### PDUs
+#### Random-effect parameters
 
-The PDUs are assumed to follow a multivariate log-normal distribution
+The random-effect parameters are assumed to follow a multivariate log-normal distribution
 
 ```math
 \log \phi_i = X_i\beta + \eta_i, \\
@@ -48,9 +48,9 @@ The PDUs are assumed to follow a multivariate log-normal distribution
 
 where $\beta$ is the vector of population parameters, containing the means and the covariate coefficients, and $X_i$ is the design matrix of individual $i$, containing the covariate values.
 
-##### Covariates
+##### Covariate effects
 
-Considering that $n_{PDU}$ PDU parameters are described, and for each PDU $k$, the covariates $c_{k,1}, \dots, c_{k,n_k}$ have an influence, the total number of $\beta$ values is $n_\beta = n_{PDU} + \sum_{k=1}^{n_{PDU}} n_k$. For each covariate $c_{k,j}$ which has an influence on PDU $k$, the associated covariation coefficient is denoted as $\rho_{c_{k,j} \rightarrow \mu_k}$ (coefficient of the influence of $c_{k,j}$ on $\mu_k$). The vector of fixed effects $\beta$ and the design matrices $X_i$ are thus formulated as:
+Considering that $n_{RE}$ random-effect parameters are described, and for each random-effect parameter $k$, the covariates $c_{k,1}, \dots, c_{k,n_k}$ have an influence, the total number of $\beta$ values is $n_\beta = n_{RE} + \sum_{k=1}^{n_{RE}} n_k$. For each covariate $c_{k,j}$ which has an influence on random-effect parameter $k$, the associated covariation coefficient is denoted as $\rho_{c_{k,j} \rightarrow \mu_k}$ (coefficient of the influence of $c_{k,j}$ on $\mu_k$). The vector of fixed effects $\beta$ and the design matrices $X_i$ are thus formulated as:
 
 ```math
 \beta = \begin{pmatrix}
@@ -75,7 +75,7 @@ X_i = \begin{pmatrix}
 
 ##### Random effects
 
-The inter-individual variability of PDUs is described via the random effects vectors $\eta_i$, which follow a centered multivariate normal distribution with covariance matrix $\Omega$ (size $n_{PDU} \times n_{PDU}$).
+The inter-individual variability of random-effect parameters is described via the random effects vectors $\eta_i$, which follow a centered multivariate normal distribution with covariance matrix $\Omega$ (size $n_{RE} \times n_{RE}$).
 
 > [!NOTE]
 > For the moment, only log-normal multivariate distribution is implemented, but other transformations of the parameter space are possible. The log transformation is a natural choice for QSP models, as it ensures all parameter values (structural model inputs) $\theta_i$ remain positive.
@@ -85,21 +85,27 @@ The inter-individual variability of PDUs is described via the random effects vec
 Parameter descriptors are defined when initiating an NLME model:
 
 ```python
-# Define model intrinsic parameters
-init_log_MI = {"k_a": 0.5}
-# Define PDU parameters
-init_log_PDU = {
-    "k_21": {"mean": 0.1, "sd": 0.5},
-    "k_12": {"mean": -0.8, "sd": 0.5},
+input_params = {
+    # Model intrinsic parameters: initial value in the physical scale
+    "model_intrinsic": {"k_a": {"initial_value": 0.5}},
+    # Random-effect parameters: initial value in the physical scale, and initial
+    # variance (omega) of its log (or logit)
+    "random_effect_parameters": {
+        "k_21": {
+            "initial_value": 1.1,
+            "initial_omega": 0.25,
+            # Covariate effect: one value of `foo` must appear for each patient in the data set
+            "covariate_effects": {"foo": {"coef_name": "cov_foo_k21", "initial_value": 0.5}},
+        },
+        "k_12": {"initial_value": 0.45, "initial_omega": 0.25},
+    },
+    # Covariates used directly by the structural model
+    "covariates": ["weight"],
+    "error_model": {"conc": {"error_type": "additive", "initial_variance": 0.1}},
 }
-# Define a covariate map
-init_covariate_map = {
-    "k_21": {"foo": {"coef": "cov_foo_k12", "value": 0.5}},
-    "k_12": {},
-}
-# With this covariate map, one value of `foo` must appear for each patient in the supplied data set
-
 ```
+
+These are initial values for the optimizer, not Bayesian priors: the calibration maximizes the likelihood only.
 
 ### Error model
 
@@ -132,7 +138,7 @@ y_{i,j} = f(\theta_i, t_{i,j}) (1 + \sigma \varepsilon_{i,j}), \\
 
 We now define the different likelihoods associated with the NLME paradigm. These definitions will be useful to understand the [SAEM-specific documentation](./saem_implementation.md).
 
-For the sake of simplicity, we assume in the following that all parameters are PDUs ($\theta_i = \phi_i$).
+For the sake of simplicity, we assume in the following that all parameters are random-effect parameters ($\theta_i = \phi_i$).
 
 ### Observed- and complete-data likelihoods
 
@@ -178,7 +184,7 @@ and quantifies how plausible this patient's observations are given the populatio
 > [!TIP]
 > see [log_likelihood_observation()](../vpop_calibration/pynlme/residuals.py)
 
-Under additive noise assumption (most common case), this is
+Under an additive noise assumption (the simplest case; a combined additive and proportional model is also common with biological data), this is
 ```math
 \log p(\mathbf y_i | \eta_i; \beta, \sigma^2) = -\frac{1}{2} \sum_{j=1}^{m_i} \Big(  \log (2\pi \sigma^2) + \frac{(f(\eta_i, \beta, t_{i,j}) - y_{i,j})^2}{\sigma^2} \Big)
 ```
@@ -189,7 +195,7 @@ which is just the usual residual-sum-of-squares term scaled by $\sigma^2$ plus a
 The second contribution is
 
 ```math
-\log p(\eta_i | \Omega) = -\frac{1}{2} (n_{PDU}  \log(2 \pi) + \log|\Omega| + \eta_i^T \Omega^{-1} \eta_i)
+\log p(\eta_i | \Omega) = -\frac{1}{2} (n_{RE}  \log(2 \pi) + \log|\Omega| + \eta_i^T \Omega^{-1} \eta_i)
 ```
 and quantifies how plausible the individual deviations $\eta_i$ are under the current population distribution.
 

@@ -69,12 +69,12 @@ class StatisticalModel:
     ):
         """Non-linear mixed effects model
 
-        Create a NLME model from three main elements: structural model, observed data and population parameter priors. This class is the main user entrypoint for simulating distributed data and computing likelihood.
+        Create a NLME model from three main elements: structural model, observed data and initial values of the population parameters. This class is the main user entrypoint for simulating distributed data and computing likelihood.
 
         Args:
             structural_model (StructuralModel): The deterministic model equations
             dataset (ObsData): The observed longitudinal data.
-            input_params (MixedEffectParameters): The user-defined parameter priors and configuration.
+            input_params (MixedEffectParameters): The user-defined initial parameter values and configuration.
             config (NlmeConfigDict): configuration options
         """
         # -- Class composition
@@ -91,19 +91,19 @@ class StatisticalModel:
         # -- Attributes initialization
         self.mi_names = self.input_params.mi_names
         self.nb_mi = len(self.mi_names)
-        self.pdu_names = self.input_params.pdu_names
-        self.nb_pdu = len(self.pdu_names)
-        self.pdk_names = self.input_params.pdk
-        self.nb_pdk = len(self.pdk_names)
+        self.random_effect_names = self.input_params.random_effect_names
+        self.nb_random_effects = len(self.random_effect_names)
+        self.covariate_names = self.input_params.covariates
+        self.nb_covariates = len(self.covariate_names)
         self.beta_names = self.input_params.beta_names
         self.nb_betas = len(self.beta_names)
-        self.covariate_names = self.input_params.covariate_names
-        self.nb_covariates = len(self.covariate_names)
+        self.effect_covariate_names = self.input_params.effect_covariate_names
+        self.nb_effect_covariates = len(self.effect_covariate_names)
         self.covariate_coeff_names = self.input_params.covariate_coeff_names
         self.surv_coeff_names = self.input_params.surv_coeff_names
         self.nb_surv_coeffs = len(self.surv_coeff_names)
         self.descriptors = (
-            self.pdk_names + self.pdu_names + self.mi_names + self.surv_coeff_names
+            self.covariate_names + self.random_effect_names + self.mi_names + self.surv_coeff_names
         )
         self.nb_descriptors = len(self.descriptors)
         self.patients = self.data.patients
@@ -167,8 +167,8 @@ class StatisticalModel:
             device=device,
             dtype=default_dtype,
         )
-        init_sigma = ResidualErrorEstimates.from_priors(
-            error_model_priors=self.input_params.error_model,
+        init_sigma = ResidualErrorEstimates.from_initial_values(
+            error_models=self.input_params.error_model,
             output_names=self.output_names,
         )
 
@@ -189,12 +189,12 @@ class StatisticalModel:
         # Create design matrices
         self.init_all_design_matrices()
 
-        # Assemble patients pdk tensors
-        self.data.init_pdk_values(self.pdk_names)
+        # Assemble patients covariates tensors
+        self.data.init_covariate_values(self.covariate_names)
 
         # Initiate transforms
-        self.pdu_transform = init_transform_function(
-            self.input_params.pdu, self.pdu_names
+        self.random_effect_transform = init_transform_function(
+            self.input_params.random_effect_parameters, self.random_effect_names
         )
 
         self.mi_transform = init_transform_function(
@@ -233,14 +233,14 @@ class StatisticalModel:
     def init_design_matrix(self, patient_covariates: dict) -> torch.Tensor:
         """
         Creates the design matrix X_i for a single individual based on the model's covariate map.
-        This matrix will be multiplied with population betas so that log(theta_i[PDU]) = X_i @ betas + eta_i.
+        This matrix will be multiplied with population betas so that log(theta_i[random effect parameters]) = X_i @ betas + eta_i.
         """
-        design_matrix_X_i = torch.zeros((self.nb_pdu, self.nb_betas), device=device)
+        design_matrix_X_i = torch.zeros((self.nb_random_effects, self.nb_betas), device=device)
         col_idx = 0
-        for i, param in enumerate(self.pdu_names):
+        for i, param in enumerate(self.random_effect_names):
             design_matrix_X_i[i, col_idx] = 1.0
             col_idx += 1
-            param_covariates = self.input_params.pdu[param].covariates
+            param_covariates = self.input_params.random_effect_parameters[param].covariate_effects
             if param_covariates is not None:
                 for covariate in param_covariates:
                     design_matrix_X_i[i, col_idx] = float(patient_covariates[covariate])
@@ -253,12 +253,12 @@ class StatisticalModel:
         """Creates a design matrix for each unique individual based on their covariates."""
         # Initiate the individual patients' design matrices
         self.design_matrices = {}
-        if self.nb_covariates == 0:
+        if self.nb_effect_covariates == 0:
             # No covariates: all design matrices are the identity matrix
             assert (
-                self.nb_betas == self.nb_pdu
-            ), "No covariates are identified, yet the number of PDUs and the number of betas differ."
-            ind_design_matrix = torch.diag(torch.ones((self.nb_pdu), device=device))
+                self.nb_betas == self.nb_random_effects
+            ), "No covariates are identified, yet the number of random-effect parameters and the number of betas differ."
+            ind_design_matrix = torch.diag(torch.ones((self.nb_random_effects), device=device))
             for ind_id in self.patients:
                 self.design_matrices[ind_id] = ind_design_matrix
         else:
@@ -266,7 +266,7 @@ class StatisticalModel:
             for ind_id in self.patients:
                 individual_covariates = (
                     self.data.patients_df.loc[
-                        self.data.patients_df["id"] == ind_id, self.covariate_names
+                        self.data.patients_df["id"] == ind_id, self.effect_covariate_names
                     ]
                     .drop_duplicates()
                     .iloc[0]
@@ -284,7 +284,7 @@ class StatisticalModel:
         if hasattr(self, "omega_pop"):
             expected_shape = self.omega_pop.shape
         else:
-            expected_shape = (self.nb_pdu, self.nb_pdu)
+            expected_shape = (self.nb_random_effects, self.nb_random_effects)
         assert (
             omega.shape == expected_shape
         ), f"Wrong shape in omega update: {omega.shape}, expected: {expected_shape}"
@@ -292,7 +292,7 @@ class StatisticalModel:
         self.omega_pop = omega
         self.omega_pop_lower_chol = torch.linalg.cholesky(self.omega_pop).to(device)
         self.eta_distribution = torch.distributions.MultivariateNormal(
-            loc=torch.zeros(self.nb_pdu, device=device),
+            loc=torch.zeros(self.nb_random_effects, device=device),
             covariance_matrix=self.omega_pop,
         )
 
@@ -362,7 +362,7 @@ class StatisticalModel:
         """Sample individual random effects on all from the current estimate of Omega
 
         Returns:
-            torch.Tensor (nb_samples, nb_patients, nb_PDUs) : individual random effects for all patients in the population, one per chain, per patient, and per PDU.
+            torch.Tensor (nb_samples, nb_patients, nb_random_effects) : individual random effects for all patients in the population, one per chain, per patient, and per random-effect parameter.
         """
         etas = self.eta_distribution.expand([self.nb_patients]).sample([nb_samples])
         return etas
@@ -374,14 +374,14 @@ class StatisticalModel:
             etas (torch.Tensor): Individual samples, assuming eta_i ~ N(0, Omega)
 
         Returns:
-            torch.Tensor [nb_eta_i x nb_PDU]: Values of log-prior, computed according to:
+            torch.Tensor [nb_eta_i x nb_random_effects]: Values of log-prior, computed according to:
 
             P(eta) = (1/sqrt((2pi)^k * |Omega|)) * exp(-0.5 * eta.T * omega.inv * eta)
             log P(eta) = -0.5 * (k * log(2pi) + log|Omega| + eta.T * omega.inv * eta)
 
         """
         nb_patients = etas.shape[1]
-        assert etas.shape[2] == self.nb_pdu
+        assert etas.shape[2] == self.nb_random_effects
 
         log_priors: torch.Tensor = (
             self.eta_distribution.expand([nb_patients]).log_prob(etas).to(device)
@@ -405,14 +405,14 @@ class StatisticalModel:
         """Compute individual (gaussian) parameters from random effects chains
 
         Args:
-            individual_etas (torch.Tensor): Individual random effects samples. Size: (nb_chains, nb_patients, nb_pdu)
+            individual_etas (torch.Tensor): Individual random effects samples. Size: (nb_chains, nb_patients, nb_random_effects)
 
         Returns:
-            torch.Tensor: The individual parameters in gaussian (unconstrained) space. Size: (nb_chains, nb_patients, nb_pdu)
+            torch.Tensor: The individual parameters in gaussian (unconstrained) space. Size: (nb_chains, nb_patients, nb_random_effects)
         """
         nb_samples = etas.shape[0]
         assert etas.shape == torch.Size(
-            [nb_samples, self.nb_patients, self.nb_pdu]
+            [nb_samples, self.nb_patients, self.nb_random_effects]
         ), f"Wrong shape of etas passed to `transform_etas_to_gaussian`: {etas.shape}"
 
         gaussian_params = self._etas_to_gaussian(
@@ -428,15 +428,15 @@ class StatisticalModel:
         """Transform gaussian parameters to physical parameters (thetas)
 
         Args:
-            psi (torch.Tensor): Tensor of individual unconstrained parameter values, converted from etas with `convert_etas_to_gaussian`. Size: (nb_chains, nb_patients, nb_pdu)
+            psi (torch.Tensor): Tensor of individual unconstrained parameter values, converted from etas with `convert_etas_to_gaussian`. Size: (nb_chains, nb_patients, nb_random_effects)
             log_mi (torch.Tensor): Tensor of current estimates for the (transformed) model intrinsic parameters.
             surv_coeffs (torch.Tensor): Tensor of estimates for the survival model coefficients
 
         Returns:
-            torch.Tensor: Tensor of individual physical parameter values. Both PDUs and MIs are included. Size: (nb_chains, nb_patients, nb_pdu + nb_mi)
+            torch.Tensor: Tensor of individual physical parameter values. Both random-effect parameters and MIs are included. Size: (nb_chains, nb_patients, nb_random_effects + nb_mi)
         """
         nb_patients_local = psi.shape[1]
-        assert psi.shape[2] == self.nb_pdu
+        assert psi.shape[2] == self.nb_random_effects
         assert (
             log_mi.dim() == surv_coeffs.dim()
         ), "Incompatible model intrinsics and survival coefficients"
@@ -465,29 +465,29 @@ class StatisticalModel:
             raise ValueError(f"Unexpected fixed effect tensor dimension {log_mi.dim()}")
 
         # Apply the transforms
-        pdu = self.pdu_transform(psi_expanded)
+        random_effects = self.random_effect_transform(psi_expanded)
         mi = self.mi_transform(log_mi_expanded)
 
-        phi = torch.cat((pdu, mi, surv_coeffs_expanded), dim=-1).to(device)
+        phi = torch.cat((random_effects, mi, surv_coeffs_expanded), dim=-1).to(device)
         return phi
 
     # @torch.compile
-    def _combine_physical_pdk(
+    def _combine_physical_covariates(
         self,
         physical_params: torch.Tensor,
-        pdk: torch.Tensor,
+        covariates: torch.Tensor,
     ) -> torch.Tensor:
-        """Atomic method to combine physical parameters, survival model coefficients and pdks"""
+        """Atomic method to combine physical parameters, survival model coefficients and covariates"""
         nb_samples = physical_params.shape[0]
         nb_patients_local = physical_params.shape[1]
-        assert physical_params.shape[2] == self.nb_pdu + self.num_fixed_effects()
-        assert pdk.shape == (
+        assert physical_params.shape[2] == self.nb_random_effects + self.num_fixed_effects()
+        assert covariates.shape == (
             nb_patients_local,
-            self.nb_pdk,
-        ), f"Inconsistent shapes provided in _combine_physical_pdk:\n{physical_params.shape=}\n{pdk.shape=}"
+            self.nb_covariates,
+        ), f"Inconsistent shapes provided in _combine_physical_covariates:\n{physical_params.shape=}\n{covariates.shape=}"
 
-        pdk_expanded = pdk.expand(nb_samples, -1, -1)
-        theta = torch.cat((pdk_expanded, physical_params), dim=-1)
+        covariates_expanded = covariates.expand(nb_samples, -1, -1)
+        theta = torch.cat((covariates_expanded, physical_params), dim=-1)
 
         return theta
 
@@ -497,7 +497,7 @@ class StatisticalModel:
     ) -> torch.Tensor:
         """Assemble patient individual parameters
 
-        The patient individual parameters are assembled, always in the following order (pdk, pdu, mi).
+        The patient individual parameters are assembled, always in the following order (covariates, random-effect parameters, mi).
 
         Args:
             physical_params (Tensor): Parameters converted to the physical space with `convert_gaussian_to_physical`
@@ -509,10 +509,10 @@ class StatisticalModel:
         assert physical_params.shape == (
             nb_samples,
             self.nb_patients,
-            self.nb_pdu + self.num_fixed_effects(),
+            self.nb_random_effects + self.num_fixed_effects(),
         )
-        theta = self._combine_physical_pdk(
-            physical_params=physical_params, pdk=self.data.patients_pdk_full
+        theta = self._combine_physical_covariates(
+            physical_params=physical_params, covariates=self.data.patients_covariates_full
         )
         assert theta.shape == (nb_samples, self.nb_patients, self.nb_descriptors)
         return theta
@@ -618,7 +618,7 @@ class StatisticalModel:
         self, etas: torch.Tensor
     ) -> LogPosteriorPrediction:
         nb_samples = etas.shape[0]
-        assert etas.shape == (nb_samples, self.nb_patients, self.nb_pdu)
+        assert etas.shape == (nb_samples, self.nb_patients, self.nb_random_effects)
 
         gaussian_params = self.convert_etas_to_gaussian_all_patients(etas)
         physical_params = self.convert_gaussian_to_physical(
