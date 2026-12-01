@@ -5,13 +5,14 @@ import pandas as pd
 import pandera.pandas as pa
 from vpop_calibration.compatibility import tqdm
 from vpop_calibration.metropolis_hastings import MetropolisHastingsState
-from vpop_calibration.pynlme.model import StatisticalModel
+from vpop_calibration.pynlme.model import NlmeModelState, StatisticalModel
 from vpop_calibration.pynlme.residuals import (
     add_predictive_error,
     calculate_residuals,
     compute_error_variance,
+    log_likelihood_observation,
 )
-from vpop_calibration.config import smoke_test
+from vpop_calibration.config import smoke_test, device, default_dtype
 from vpop_calibration.pynlme.conditional_distribution import (
     ConditionalDistributionSampler,
 )
@@ -26,6 +27,101 @@ class WeightedResidualsSchema(pa.DataFrameModel):
     output_name: str
     residual_value: float = pa.Field(coerce=True)
     residual_type: str
+
+
+def state_value(state: NlmeModelState, field: str, position: tuple) -> float:
+    owner = state.res_var if field.endswith("variance") else state
+    return getattr(owner, field)[position].item()
+
+
+def state_parameters(model: StatisticalModel) -> dict[str, tuple[str, tuple, float]]:
+    """Scalar parameters of the current model state, on the scale SAEM works on
+    (beta, lower triangle of Omega, transformed MI, survival coefficients, residual
+    variances): name -> (field of NlmeModelState, position in the field, scale).
+    scale is the size of a typical move: 1 on a log / logit scale,
+    max(|value|, 0.1) otherwise."""
+    state = model.current_params
+    residual_var = state.res_var
+    entries = []
+    for k, name in enumerate(model.beta_names):
+        if name in model.pdu_names:
+            transform = model.input_params.pdu[name].constraint.transform
+            entries.append((f"{transform}_{name}", "beta", (k,), True))
+        else:
+            entries.append((name, "beta", (k,), False))
+    for row in range(model.nb_pdu):
+        for col in range(row + 1):
+            name = f"omega_{model.pdu_names[row]}"
+            if col != row:
+                name += f"_{model.pdu_names[col]}"
+            entries.append((name, "omega", (row, col), False))
+    for k, name in enumerate(model.mi_names):
+        transform = model.input_params.model_intrinsic[name].constraint.transform
+        entries.append((f"{transform}_{name}", "log_mi", (k,), True))
+    for k, name in enumerate(model.surv_coeff_names):
+        entries.append((name, "surv_coeffs", (k,), False))
+    for k, output in enumerate(model.output_names):
+        for field, active in [
+            ("additive_variance", residual_var.additive_output[k]),
+            ("proportional_variance", residual_var.proportional_output[k]),
+        ]:
+            if active:
+                entries.append((f"{field}_{output}", field, (k,), False))
+
+    parameters = {}
+    for name, field, position, transformed in entries:
+        # 0.1 in case the variable is estimated to 0, manually tuned on score_diagnostics notebook
+        scale = (
+            1.0 if transformed else max(abs(state_value(state, field, position)), 0.1)
+        )
+        parameters[name] = (field, position, scale)
+    return parameters
+
+
+def shifted_state(
+    state: NlmeModelState, field: str, position: tuple, shift: float
+) -> NlmeModelState | None:
+    """Copy of the state with one parameter shifted. Returns None if Omega is no longer positive definite or a residual
+    variance no longer positive."""
+    owner = state.res_var if field.endswith("variance") else state
+    values = getattr(owner, field).clone()
+    values[position] += shift
+    if field == "omega":
+        values[position[::-1]] = values[position]  # Omega_kl and Omega_lk move together
+        if torch.linalg.eigvalsh(values).min() <= 0:
+            return None
+    if field.endswith("variance"):
+        if values[position] <= 0:
+            return None
+        return state._replace(res_var=owner._replace(**{field: values}))
+    return state._replace(**{field: values})
+
+
+# Here starts the juicy part of the code
+def complete_log_likelihood(model, state, gaussian_params, predictions):
+    """log p(y_i, phi_i; state) per (sample, patient), with phi_i fixed."""
+    if not (
+        torch.equal(state.log_mi, model.log_mi)
+        and torch.equal(state.surv_coeffs, model.surv_coeffs)
+    ):
+        physical_params = model.convert_gaussian_to_physical(
+            psi=gaussian_params, log_mi=state.log_mi, surv_coeffs=state.surv_coeffs
+        )
+        thetas = model.convert_physical_to_thetas_all_patients(physical_params)
+        model_inputs = model.convert_thetas_to_model_parameters_all_patients(thetas)
+        predictions, _ = model.predict_all_patients(model_inputs)
+    etas = gaussian_params - model.full_design_matrix @ state.beta
+    log_prior_etas_term = torch.distributions.MultivariateNormal(
+        loc=torch.zeros(model.nb_pdu, device=device, dtype=default_dtype),
+        covariance_matrix=state.omega,
+    ).log_prob(etas)
+    log_likelihood_observation_term = log_likelihood_observation(
+        model.data.full_obs,
+        predictions,
+        state.res_var,
+        model.config.residual_min_variance,
+    )
+    return log_prior_etas_term + log_likelihood_observation_term
 
 
 class ModelDiagnostics:
@@ -47,6 +143,8 @@ class ModelDiagnostics:
         self.shrinkage: torch.Tensor | None = None
         self.vpc: pd.DataFrame | None = None
         self.cached_population_predictions: torch.Tensor | None = None
+        self.log_likelihood_around_estimates: pd.DataFrame | None = None
+        self.normalized_scores: pd.DataFrame | None = None
 
     def get_state_dict(self) -> dict[str, Any]:
         state_dict = {
@@ -77,6 +175,8 @@ class ModelDiagnostics:
         self.sampler.run_sampler(
             nb_samples=nb_samples, optimizer_last_state=optimizer_last_state
         )
+        self.log_likelihood_around_estimates = None
+        self.normalized_scores = None
 
     def compute_iwres(self) -> None:
         """Compute Individual Weighted Residuals (IWRES), following the formula :
@@ -490,3 +590,116 @@ class ModelDiagnostics:
             conditional_samples=self.sampler.total_samples
         )
         self.importance_sampler.compute_likelihood(nb_samples=nb_proposal_samples)
+
+    def compute_log_likelihood_around_estimates(
+        self, nb_points: int = 11, relative_width: float = 0.2
+    ) -> None:
+        """Each parameter of the model state (the scale SAEM works on) is moved on a
+        window of +- relative_width * scale, the others being fixed, with scale = 1
+        on a log / logit scale and max(|value|, 0.1) otherwise. At each point, the
+        complete log-likelihood is averaged over the conditional samples (phi_i fixed)
+        and summed over patients: sum_i mean_m log p(y_i, phi_i^(m); theta)
+        """
+        if not hasattr(self.sampler, "samples"):
+            raise ValueError(
+                "The conditional distribution has not yet been sampled from. Use `sample_conditional_distribution` first."
+            )
+        samples = self.sampler.total_samples
+        gaussian_params = self.model.convert_etas_to_gaussian_all_patients(
+            samples.eta_samples
+        )
+
+        def mean_complete_log_likelihood(state):
+            return (
+                complete_log_likelihood(
+                    self.model, state, gaussian_params, samples.predictions
+                )
+                .mean(dim=0)
+                .sum()
+                .item()
+            )
+
+        estimates = self.model.current_params
+        log_likelihood_at_estimates = mean_complete_log_likelihood(estimates)
+        rows = []
+        for name, (field, position, scale) in state_parameters(self.model).items():
+            estimate = state_value(estimates, field, position)
+            for offset in np.linspace(-1.0, 1.0, nb_points):
+                shift = offset * relative_width * scale
+                state = shifted_state(estimates, field, position, shift)
+                if state is None:  # Omega not positive definite or variance <= 0
+                    continue
+                rows.append(
+                    {
+                        "parameter": name,
+                        "value": estimate + shift,
+                        "complete_log_likelihood": mean_complete_log_likelihood(state),
+                        "estimate": estimate,
+                        "log_likelihood_at_estimates": log_likelihood_at_estimates,
+                    }
+                )
+        self.log_likelihood_around_estimates = pd.DataFrame(rows)
+
+    def compute_score_samples(
+        self, relative_step: float = 1e-3
+    ) -> tuple[torch.Tensor, list[str]]:
+        """Score g_ik(m) = d/d theta_k log p(y_i, phi_i(m); theta) at the estimates,
+        by finite differences, per (sample m, patient i, parameter k), theta being
+        the parameters of the model state (the scale SAEM works on).
+        """
+        samples = self.sampler.total_samples
+        gaussian_params = self.model.convert_etas_to_gaussian_all_patients(
+            samples.eta_samples
+        )
+        parameters = state_parameters(self.model)
+        scores = []
+        for field, position, scale in parameters.values():
+            step = relative_step * scale
+            log_likelihoods = []
+            for sign in (1, -1):
+                state = shifted_state(
+                    self.model.current_params, field, position, sign * step
+                )
+                if state is None:  # Omega not positive definite or variance <= 0
+                    log_likelihoods.append(
+                        torch.full(
+                            gaussian_params.shape[:2],
+                            torch.nan,
+                            device=device,
+                            dtype=default_dtype,
+                        )
+                    )
+                else:
+                    log_likelihoods.append(
+                        complete_log_likelihood(
+                            self.model, state, gaussian_params, samples.predictions
+                        )
+                    )
+            scores.append((log_likelihoods[0] - log_likelihoods[1]) / (2 * step))
+        return torch.stack(scores, dim=-1), list(parameters)
+
+    def compute_normalized_scores(self, relative_step: float = 1e-3) -> None:
+        """sum_i mean_m g_ik(m) normalized by its noise:
+        z_k = sum_i mean_m g_ik(m) / sqrt(sum_i var_m(g_ik) / M), which should follow N(0, 1) at the optimum.
+        """
+        if not hasattr(self.sampler, "samples"):
+            raise ValueError(
+                "The conditional distribution has not yet been sampled from. Use `sample_conditional_distribution` first."
+            )
+        scores, names = self.compute_score_samples(relative_step)
+        nb_samples = scores.shape[0]
+        if nb_samples < 2:
+            raise ValueError(
+                "At least 2 conditional samples per patient are needed to compute the score."
+            )
+
+        total_score = scores.mean(dim=0).sum(dim=0)  # g_k
+        score_sd = torch.sqrt(scores.var(dim=0).sum(dim=0) / nb_samples)
+
+        self.normalized_scores = pd.DataFrame(
+            {
+                "total_score": total_score.cpu().numpy(),
+                "z_score": (total_score / score_sd).cpu().numpy(),
+            },
+            index=names,
+        )
