@@ -1,3 +1,4 @@
+import warnings
 import torch
 from typing import Literal, Any
 import numpy as np
@@ -679,22 +680,34 @@ class ModelDiagnostics:
         return torch.stack(scores, dim=-1), list(parameters)
 
     def compute_normalized_scores(self, relative_step: float = 1e-3) -> None:
-        """sum_i mean_m g_ik(m) normalized by its noise:
-        z_k = sum_i mean_m g_ik(m) / sqrt(sum_i var_m(g_ik) / M), which should follow N(0, 1) at the optimum.
+        """sum_i mean_m g_ik(m) normalized by its noise, estimated from the spread between MCMC chains:
+        z_k = sum_i mean_c gbar_ick / sqrt(sum_i var_c(gbar_ick) / C), where gbar_ick is the mean
+        score of patient i in chain c and C the number of chains, which should follow N(0, 1) at the optimum.
         """
         if not hasattr(self.sampler, "samples"):
             raise ValueError(
                 "The conditional distribution has not yet been sampled from. Use `sample_conditional_distribution` first."
             )
         scores, names = self.compute_score_samples(relative_step)
-        nb_samples = scores.shape[0]
-        if nb_samples < 2:
-            raise ValueError(
-                "At least 2 conditional samples per patient are needed to compute the score."
+        nb_chains = self.sampler.samples[0].eta_samples.shape[0]
+        if nb_chains > 1:
+            independent_scores = scores.reshape(-1, nb_chains, *scores.shape[1:]).mean(
+                dim=0
             )
+        else:
+            warnings.warn(
+                "Only one MCMC chain: the conditional samples are correlated, so the noise of the score is underestimated and the normalized score is overestimated. Increase nb_chains."
+            )
+            if scores.shape[0] < 2:
+                raise ValueError(
+                    "At least 2 conditional samples per patient are needed to compute the score."
+                )
+            independent_scores = scores
 
-        total_score = scores.mean(dim=0).sum(dim=0)  # g_k
-        score_sd = torch.sqrt(scores.var(dim=0).sum(dim=0) / nb_samples)
+        total_score = independent_scores.mean(dim=0).sum(dim=0)  # g_k
+        score_sd = torch.sqrt(
+            independent_scores.var(dim=0).sum(dim=0) / independent_scores.shape[0]
+        )
 
         self.normalized_scores = pd.DataFrame(
             {

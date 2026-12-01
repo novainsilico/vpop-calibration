@@ -1070,34 +1070,3 @@ class PlottingUtility:
             plt.tight_layout(rect=(0, legend_height, 1, 1))
             plt.show()
         plt.close(fig)
-
-    def normalized_scores(
-        self,
-        bounds: tuple = (-1.96, 1.96),
-        max_parameters: int = 40,
-        bar_height: float = 0.3,
-    ) -> None:
-        if self.model_diag.normalized_scores is None:
-            self.model_diag.compute_normalized_scores()
-        normalized_scores = self.model_diag.normalized_scores
-
-        z = normalized_scores["z_score"]
-        title = "Normalized score at the estimates"
-        if len(z) > max_parameters:
-            largest = z.abs().sort_values(ascending=False).index[:max_parameters]
-            z = z[z.index.isin(largest)]
-            title += f"\n({max_parameters} largest |z| out of {len(normalized_scores)})"
-
-        fig, ax = plt.subplots(figsize=(6, max(2.0, 1.0 + bar_height * len(z))))
-        ax.barh(z.index, z)
-        for bound in bounds:
-            ax.axvline(bound, color="grey", linestyle="--", linewidth=0.8)
-        ax.axvline(0, color="black", linewidth=1)
-        ax.set_ylim(len(z) - 0.5, -0.5)
-        ax.set_xlabel("normalized score")
-        ax.set_title(title)
-
-        if not smoke_test:
-            plt.tight_layout()
-            plt.show()
-        plt.close(fig)
