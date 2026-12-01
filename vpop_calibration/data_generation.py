@@ -187,8 +187,8 @@ def generate_synthetic_data(
     # Initiate the elements required to construct a mixed effects model
     data = ObsData(DataFrame(obs_df))
     params = MixedEffectParameters.model_validate(param_distrib)
-    assert params.pdk == [], "PDK are not yet supported in data generation."
-    assert params.covariate_names == [], "Covariates are not yet supported."
+    assert params.covariates == [], "Covariates are not yet supported in data generation."
+    assert params.effect_covariate_names == [], "Covariate effects are not yet supported."
     # Create the nlme model
     config = NlmeConfigDict(nb_chains=1)
     nlme_model = StatisticalModel(

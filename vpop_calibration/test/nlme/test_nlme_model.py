@@ -18,17 +18,17 @@ from vpop_calibration.pynlme.residuals import ResidualErrorEstimates
 @pytest.fixture
 def sample_nlme_params() -> MixedEffectParameters:
     input = {
-        "model_intrinsic": {"mi_1": {"prior": 10.0}},
-        "pdu": {
+        "model_intrinsic": {"mi_1": {"initial_value": 10.0}},
+        "random_effect_parameters": {
             "pdu_1": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
-                "covariates": {"foo": {"coef_name": "coef_foo_pdu1", "prior": 0.5}},
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
+                "covariate_effects": {"foo": {"coef_name": "coef_foo_pdu1", "initial_value": 0.5}},
             },
             "pdu_2": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
-                "covariates": {"foo": {"coef_name": "coef_foo_pdu2", "prior": 0.5}},
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
+                "covariate_effects": {"foo": {"coef_name": "coef_foo_pdu2", "initial_value": 0.5}},
                 "constraint": {"low": 1.0, "high": 100.0},
             },
         },
@@ -36,7 +36,7 @@ def sample_nlme_params() -> MixedEffectParameters:
             "out_1": {"error_type": "additive", "initial_variance": 0.1},
             "out_2": {"error_type": "proportional", "initial_variance": 0.5},
         },
-        "pdk": ["pdk_1"],
+        "covariates": ["pdk_1"],
     }
     return MixedEffectParameters.model_validate(input)
 
@@ -89,15 +89,15 @@ def test_nlme_init(sample_nlme_params, obs_data, struct_model, tmp_path):
         torch.diag(
             torch.as_tensor(
                 [
-                    sample_nlme_params.pdu["pdu_1"].prior_omega,
-                    sample_nlme_params.pdu["pdu_2"].prior_omega,
+                    sample_nlme_params.random_effect_parameters["pdu_1"].initial_omega,
+                    sample_nlme_params.random_effect_parameters["pdu_2"].initial_omega,
                 ]
             )
         ),
     )
 
     # Ensure the etas distribution is properly initiated
-    assert nlme_model.eta_distribution.event_shape == torch.Size([nlme_model.nb_pdu])
+    assert nlme_model.eta_distribution.event_shape == torch.Size([nlme_model.nb_random_effects])
 
     # Ensure the residual error tensor is properly initialized
     assert_close(
@@ -133,37 +133,37 @@ def test_nlme_init(sample_nlme_params, obs_data, struct_model, tmp_path):
         torch.stack((expected_design_matrix_p1, expected_design_matrix_p2)),
     )
 
-    # Ensure PDKs are properly loaded
-    p1_pdk = obs_data.patients_df.loc[obs_data.patients_df["id"] == "p1", "pdk_1"].iloc[
+    # Ensure covariates are properly loaded
+    p1_covariate = obs_data.patients_df.loc[obs_data.patients_df["id"] == "p1", "pdk_1"].iloc[
         0
     ]
-    assert_close(nlme_model.data.patients_pdk["p1"], torch.tensor([[p1_pdk]]))
+    assert_close(nlme_model.data.patients_covariates["p1"], torch.tensor([[p1_covariate]]))
 
-    p2_pdk = obs_data.patients_df.loc[obs_data.patients_df["id"] == "p2", "pdk_1"].iloc[
+    p2_covariate = obs_data.patients_df.loc[obs_data.patients_df["id"] == "p2", "pdk_1"].iloc[
         0
     ]
     assert_close(
-        nlme_model.data.patients_pdk["p1"], torch.tensor([[p2_pdk]]), check_dtype=False
+        nlme_model.data.patients_covariates["p1"], torch.tensor([[p2_covariate]]), check_dtype=False
     )
-    assert_close(nlme_model.data.patients_pdk_full, torch.tensor([[p1_pdk], [p2_pdk]]))
+    assert_close(nlme_model.data.patients_covariates_full, torch.tensor([[p1_covariate], [p2_covariate]]))
 
 
-def test_nlme_pdk_as_covariate(np_rng):
-    """A known patient descriptor used both as PDK and covariate feeds both the
+def test_nlme_covariate_as_input_and_effect(np_rng):
+    """A covariate used both as a structural model input and in a covariate effect feeds both the
     structural model inputs and the design matrix."""
     params = MixedEffectParameters.model_validate(
         {
-            "pdu": {
+            "random_effect_parameters": {
                 "pdu_1": {
-                    "prior": 10.0,
-                    "prior_omega": 0.1,
-                    "covariates": {"wt": {"coef_name": "coef_wt_pdu1", "prior": 0.5}},
+                    "initial_value": 10.0,
+                    "initial_omega": 0.1,
+                    "covariate_effects": {"wt": {"coef_name": "coef_wt_pdu1", "initial_value": 0.5}},
                 },
             },
             "error_model": {
                 "out_1": {"error_type": "additive", "initial_variance": 0.1},
             },
-            "pdk": ["wt"],
+            "covariates": ["wt"],
         }
     )
     df = pd.DataFrame({"id": ["p1", "p2"], "wt": [60.0, 80.0]})
@@ -182,7 +182,7 @@ def test_nlme_pdk_as_covariate(np_rng):
 
     assert nlme_model.descriptors == ["wt", "pdu_1"]
     assert_close(
-        nlme_model.data.patients_pdk_full,
+        nlme_model.data.patients_covariates_full,
         torch.tensor([[60.0], [80.0]]),
         check_dtype=False,
     )
@@ -199,24 +199,24 @@ def test_nlme_simulate(sample_nlme_params, obs_data, struct_model):
     )
     nb_samples = 1
     etas = nlme_model.sample_etas(nb_samples)
-    # nullify etas to test the proper PDU and MI transformation
+    # nullify etas to test the proper random-effect parameter and MI transformation
     etas = torch.zeros_like(etas)
-    assert etas.shape == (nb_samples, nlme_model.nb_patients, nlme_model.nb_pdu)
+    assert etas.shape == (nb_samples, nlme_model.nb_patients, nlme_model.nb_random_effects)
 
     psi = nlme_model.convert_etas_to_gaussian_all_patients(etas)
-    assert psi.shape == (nb_samples, nlme_model.nb_patients, nlme_model.nb_pdu)
+    assert psi.shape == (nb_samples, nlme_model.nb_patients, nlme_model.nb_random_effects)
 
     phi = nlme_model.convert_gaussian_to_physical(
         psi=psi, log_mi=nlme_model.log_mi, surv_coeffs=nlme_model.surv_coeffs
     )
 
-    # Ensure the parameter converted back to physical space are actually equal to the prior values: this is only valid for patient 1 as it has a foo covariate = 0.
-    pdu_1_prior = sample_nlme_params.pdu["pdu_1"].prior
-    pdu_2_prior = sample_nlme_params.pdu["pdu_2"].prior
-    mi_1_prior = sample_nlme_params.model_intrinsic["mi_1"].prior
-    assert phi[0, 0, 0].item() == pytest.approx(pdu_1_prior)
-    assert phi[0, 0, 1].item() == pytest.approx(pdu_2_prior)
-    assert phi[0, 0, 2].item() == pytest.approx(mi_1_prior)
+    # Ensure the parameter converted back to physical space are actually equal to the initial values: this is only valid for patient 1 as it has a foo covariate = 0.
+    pdu_1_init = sample_nlme_params.random_effect_parameters["pdu_1"].initial_value
+    pdu_2_init = sample_nlme_params.random_effect_parameters["pdu_2"].initial_value
+    mi_1_init = sample_nlme_params.model_intrinsic["mi_1"].initial_value
+    assert phi[0, 0, 0].item() == pytest.approx(pdu_1_init)
+    assert phi[0, 0, 1].item() == pytest.approx(pdu_2_init)
+    assert phi[0, 0, 2].item() == pytest.approx(mi_1_init)
 
     theta = nlme_model.convert_physical_to_thetas_all_patients(phi)
 
@@ -224,13 +224,13 @@ def test_nlme_simulate(sample_nlme_params, obs_data, struct_model):
     # convert_etas_to_gaussian_all_patients . convert_gaussian_to_physical . convert_physical_to_thetas_all_patients
     theta_from_etas = nlme_model.convert_etas_to_thetas(etas=etas)
     assert_close(theta, theta_from_etas)
-    # Double check the thetas are properly assembled and correspond to the priors for patient 1 (0 random effect, 0 covariate effect)
-    p1_pdk = obs_data.patients_df.loc[obs_data.patients_df["id"] == "p1", "pdk_1"].iloc[
+    # Double check the thetas are properly assembled and correspond to the initial values for patient 1 (0 random effect, 0 covariate effect)
+    p1_covariate = obs_data.patients_df.loc[obs_data.patients_df["id"] == "p1", "pdk_1"].iloc[
         0
     ]
     assert_close(
         theta[0, 0, :],
-        torch.tensor([p1_pdk, pdu_1_prior, pdu_2_prior, mi_1_prior]),
+        torch.tensor([p1_covariate, pdu_1_init, pdu_2_init, mi_1_init]),
         check_dtype=False,
     )
 
@@ -251,10 +251,10 @@ def test_log_prior(sample_nlme_params, obs_data, struct_model):
     log_prior_etas = nlme_model.log_prior_etas(etas)
     # Omega is diagonal, computing its determinant is straightforward
     omega_det = (
-        sample_nlme_params.pdu["pdu_1"].prior_omega
-        * sample_nlme_params.pdu["pdu_2"].prior_omega
+        sample_nlme_params.random_effect_parameters["pdu_1"].initial_omega
+        * sample_nlme_params.random_effect_parameters["pdu_2"].initial_omega
     )
-    k = nlme_model.nb_pdu
+    k = nlme_model.nb_random_effects
     # Analytical formula for the log probability with samples all = 0
     expected_log_prior = -0.5 * (k * np.log(2 * math.pi) + np.log(omega_det))
     assert_close(
@@ -306,8 +306,8 @@ def test_patient_ids_ordered():
         )
     )
     params = MixedEffectParameters(
-        pdu={"gain": {"prior": 1.0, "prior_omega": 0.1}},
-        pdk=["offset"],
+        random_effect_parameters={"gain": {"initial_value": 1.0, "initial_omega": 0.1}},
+        covariates=["offset"],
         error_model={"y": {"error_type": "additive", "initial_variance": 1.0}},
     )
     model = StatisticalModel(
@@ -341,8 +341,8 @@ def test_patient_ids_unordered():
         )
     )
     params = MixedEffectParameters(
-        pdu={"gain": {"prior": 1.0, "prior_omega": 0.1}},
-        pdk=["offset"],
+        random_effect_parameters={"gain": {"initial_value": 1.0, "initial_omega": 0.1}},
+        covariates=["offset"],
         error_model={"y": {"error_type": "additive", "initial_variance": 1.0}},
     )
     model = StatisticalModel(

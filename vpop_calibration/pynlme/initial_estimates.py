@@ -10,7 +10,7 @@ from vpop_calibration.config import smoke_test
 
 
 def theoretical_pdf(
-    x: np.ndarray, mu: float, prior_std: float, const: Constraint
+    x: np.ndarray, mu: float, initial_std: float, const: Constraint
 ) -> np.ndarray:
     pdf = np.zeros_like(x)
 
@@ -19,7 +19,7 @@ def theoretical_pdf(
         x_valid = x[mask]
         phi = np.log(x_valid - const.shift)
         derivative = 1.0 / (x_valid - const.shift)
-        pdf[mask] = stats.norm.pdf(phi, loc=mu, scale=prior_std) * derivative
+        pdf[mask] = stats.norm.pdf(phi, loc=mu, scale=initial_std) * derivative
 
     elif const.transform == "logit":
         mask = (x > const.shift) & (x < const.shift + const.scale)
@@ -27,7 +27,7 @@ def theoretical_pdf(
         shifted_x = (x_valid - const.shift) / const.scale
         phi = np.log(shifted_x / (1.0 - shifted_x))
         derivative = 1.0 / (const.scale * shifted_x * (1.0 - shifted_x))
-        pdf[mask] = stats.norm.pdf(phi, loc=mu, scale=prior_std) * derivative
+        pdf[mask] = stats.norm.pdf(phi, loc=mu, scale=initial_std) * derivative
 
     else:
         raise NotImplementedError(
@@ -37,39 +37,39 @@ def theoretical_pdf(
     return pdf
 
 
-class PriorVisualizer:
+class InitialValueVisualizer:
     def __init__(self, initial_estimates: MixedEffectParameters):
         self.params = initial_estimates
 
     def plot_distribution(self, log_scale: bool = True) -> None:
-        pdu_dict = self.params.pdu
-        if not pdu_dict:
-            raise ValueError("No PDU's have been defined")
+        random_effect_dict = self.params.random_effect_parameters
+        if not random_effect_dict:
+            raise ValueError("No random-effect parameters have been defined")
 
-        fig, axes = self._setup_grid(len(pdu_dict))
-        for ax, (name, pdu) in zip(axes, pdu_dict.items()):
-            mu, omega = pdu.transformed_prior, pdu.prior_omega
-            # omega is the variance of the PDU log prior
-            prior_std = np.sqrt(omega)
+        fig, axes = self._setup_grid(len(random_effect_dict))
+        for ax, (name, param) in zip(axes, random_effect_dict.items()):
+            mu, omega = param.transformed_initial_value, param.initial_omega
+            # omega is the initial variance of the log (or logit) of the parameter
+            initial_std = np.sqrt(omega)
             x_grid = self._make_x_grid(
-                phi_min=mu - 3.5 * prior_std,
-                phi_max=mu + 3.5 * prior_std,
-                constraint=pdu.constraint,
+                phi_min=mu - 3.5 * initial_std,
+                phi_max=mu + 3.5 * initial_std,
+                constraint=param.constraint,
                 log_scale=log_scale,
             )
             self._draw_density(
                 ax,
                 x_grid,
                 mu,
-                prior_std,
-                pdu.constraint,
+                initial_std,
+                param.constraint,
                 color="steelblue",
-                label=f"Initial prior: {pdu.prior:.1f}",
+                label=f"Initial value: {param.initial_value:.1f}",
                 log_scale=log_scale,
             )
-            self._format_axis(ax, name, pdu.constraint.transform, log_scale)
+            self._format_axis(ax, name, param.constraint.transform, log_scale)
 
-        self._show_grid(fig, axes, len(pdu_dict))
+        self._show_grid(fig, axes, len(random_effect_dict))
 
     def _setup_grid(self, n_items: int):
         cols = min(3, n_items)
@@ -106,13 +106,13 @@ class PriorVisualizer:
         ax,
         x_grid: np.ndarray,
         mu: float,
-        prior_std: float,
+        initial_std: float,
         constraint: Constraint,
         color: str,
         label: str,
         log_scale: bool,
     ) -> None:
-        y = theoretical_pdf(x_grid, mu, prior_std, constraint)
+        y = theoretical_pdf(x_grid, mu, initial_std, constraint)
         if log_scale:
             y = y * x_grid * np.log(10)
         ax.plot(x_grid, y, color=color, label=label)

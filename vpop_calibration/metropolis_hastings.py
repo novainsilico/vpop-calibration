@@ -87,9 +87,9 @@ def mh_step(
         MetropolisHastingsState: the algorithm state to use for next iteration
     """
     nb_chains = previous_state.etas.shape[0]
-    # previous_state.etas has shape (nb_chains, nb_patients, nb_pdu)
+    # previous_state.etas has shape (nb_chains, nb_patients, nb_random_effects)
     # omega_pop_lower_chol is the lower triangular matrix of the cholesky decomposition
-    # it has shape (nb_pdu, nb_pdu)
+    # it has shape (nb_random_effects, nb_random_effects)
     # Because, for a given chain and patient, the etas is a ROW vector,
     # so to get correlated vectors with covariance LL^T, what we want here is eta @ L^T , NOT eta @ L
     proposal_noise = (
@@ -109,7 +109,7 @@ def mh_step(
     log_u: torch.Tensor = torch.log(torch.rand_like(deltas, device=device))
     accept_mask: torch.Tensor = log_u < deltas
     assert accept_mask.shape == (nb_chains, nlme_model.nb_patients)
-    # Create a mask for parameters: last dimension of size nb of pdus
+    # Create a mask for parameters: last dimension of size nb of random-effect parameters
     accept_mask_parameters = accept_mask.unsqueeze(-1).expand(
         -1, -1, previous_state.etas.shape[-1]
     )
@@ -171,7 +171,7 @@ def refresh_mh_state(
     Args:
         nlme_model: Statistical model with all M-step updates already applied.
         current_state: State from the preceding E-step. Its ``gaussian_params``
-            have shape ``(nb_chains, nb_patients, nb_pdu)`` and are retained as
+            have shape ``(nb_chains, nb_patients, nb_random_effects)`` and are retained as
             the individual samples to carry into the next iteration.
 
     Returns:

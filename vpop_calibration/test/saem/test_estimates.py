@@ -50,7 +50,7 @@ def test_iter_summary():
     beta = torch.tensor([0.0, 0.0, 0.0])
     omega = torch.tensor([[0.0, 0.0], [0.0, 0.0]])
     beta_names = ["pdu_1", "cov_1", "pdu_2"]
-    pdu_names = ["pdu_1", "pdu_2"]
+    random_effect_names = ["pdu_1", "pdu_2"]
     mi = torch.tensor([0.0])
     mi_names = ["mi_1"]
     cov_coeff_names = ["cov_1"]
@@ -77,7 +77,7 @@ def test_iter_summary():
         iteration=0,
         estimates=pop_estimates,
         beta_names=beta_names,
-        pdu_names=pdu_names,
+        random_effect_names=random_effect_names,
         covariate_coeff_names=cov_coeff_names,
         mi_names=mi_names,
         output_names=output_names,

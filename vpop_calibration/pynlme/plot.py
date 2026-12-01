@@ -31,7 +31,7 @@ class PlottingUtility:
         scaling_2by2_plot: float = 2.0,
         n_columns: int = 3,
     ) -> tuple[dict, dict]:
-        pdus = self.model_diag.model.descriptors
+        param_names = self.model_diag.model.descriptors
         gp_model_struct = self.model_diag.model.structural_model
         assert isinstance(
             gp_model_struct, StructuralGp
@@ -40,12 +40,12 @@ class PlottingUtility:
         if not hasattr(self.model_diag.sampler, "map"):
             self.model_diag.sample_conditional_distribution()
         gp_model: GP = gp_model_struct.gp_model
-        train_data = gp_model.data.full_df_raw[pdus].drop_duplicates()
+        train_data = gp_model.data.full_df_raw[param_names].drop_duplicates()
 
         map_data = self.model_diag.sampler.map_parameters_df
         patients = self.model_diag.model.patients
 
-        n_plots = len(pdus)
+        n_plots = len(param_names)
         n_cols = n_columns
         n_rows = int(np.ceil(n_plots / n_cols))
 
@@ -57,7 +57,7 @@ class PlottingUtility:
         )
         diagnostics = {}
         recommended_ranges = {}
-        for k, param in enumerate(pdus):
+        for k, param in enumerate(param_names):
             i, j = k // n_cols, k % n_cols
             train_samples = np.log(train_data[param])
             train_min, train_max = train_samples.min(axis=0), train_samples.max(axis=0)
@@ -102,10 +102,10 @@ class PlottingUtility:
             sharex="col",
             sharey="row",
         )
-        for k1, param1 in enumerate(pdus):
+        for k1, param1 in enumerate(param_names):
             train_samples_1 = np.log(train_data[param1])
             map_samples_1 = np.log(map_data[param1])
-            for k2, param2 in enumerate(pdus):
+            for k2, param2 in enumerate(param_names):
                 train_samples_2 = np.log(train_data[param2])
                 map_samples_2 = np.log(map_data[param2])
                 ax = axes2[k1, k2]
@@ -116,7 +116,7 @@ class PlottingUtility:
                     ax.scatter(map_samples_2, map_samples_1, s=5)
                 if k2 == 0:
                     ax.set_ylabel(param1)
-                if k1 == len(pdus) - 1:
+                if k1 == len(param_names) - 1:
                     ax.set_xlabel(param2)
 
         if not smoke_test:
@@ -676,33 +676,33 @@ class PlottingUtility:
 
         patients = pd.merge(map_params, input_df, on="id_ref", suffixes=("", "_input"))
 
-        # Get covariate and PDU names and counts
-        cov_names = set(model.covariate_names + additional_covariates)
+        # Get covariate and random-effect parameter names and counts
+        cov_names = set(model.effect_covariate_names + additional_covariates)
         cov_names = list(set.intersection(cov_names, set(patients.columns)))
-        pdu_names = model.pdu_names
-        pdu_nb = model.nb_pdu
+        random_effect_names = model.random_effect_names
+        nb_random_effects = model.nb_random_effects
         cov_nb = len(cov_names)
 
         assert (
-            cov_nb != 0 and pdu_nb != 0
-        ), "Model needs to have at least one covariate and one PDU to plot MAP against covariates."
+            cov_nb != 0 and nb_random_effects != 0
+        ), "Model needs to have at least one covariate and one random-effect parameter to plot MAP against covariates."
 
         n_cols = 3
-        n_rows = (pdu_nb * cov_nb + n_cols - 1) // n_cols
+        n_rows = (nb_random_effects * cov_nb + n_cols - 1) // n_cols
         fig, axes = plt.subplots(n_rows, n_cols, figsize=(15, 4 * n_rows))
         axes = np.atleast_1d(axes).flatten()
 
         for i in range(len(cov_names)):
             cov_name = cov_names[i]
             cov_vals = patients.get(cov_name)
-            for j in range(len(pdu_names)):
-                pdu_name = pdu_names[j]
-                pdu_def = model.input_params.pdu[pdu_name]
-                ax = axes[j + i * pdu_nb]
-                map = patients.get(pdu_name)
-                phi_ref = betas[model.beta_names.index(pdu_name)]
+            for j in range(len(random_effect_names)):
+                random_effect_name = random_effect_names[j]
+                random_effect = model.input_params.random_effect_parameters[random_effect_name]
+                ax = axes[j + i * nb_random_effects]
+                map = patients.get(random_effect_name)
+                phi_ref = betas[model.beta_names.index(random_effect_name)]
                 slope = 0.0
-                for c, cov in (pdu_def.covariates or {}).items():
+                for c, cov in (random_effect.covariate_effects or {}).items():
                     coef = betas[model.beta_names.index(cov.coef_name)]
                     if c == cov_name:
                         slope = coef
@@ -712,7 +712,7 @@ class PlottingUtility:
                 x = np.linspace(cov_vals.min(), cov_vals.max(), 100)
                 ax.plot(
                     x,
-                    inverse_transform_param(phi_ref + slope * x, pdu_def.constraint),
+                    inverse_transform_param(phi_ref + slope * x, random_effect.constraint),
                     linestyle="--",
                     color="green",
                     label="Typical value\n(other covariates at median)",
@@ -720,7 +720,7 @@ class PlottingUtility:
                 # a dummy categorical test: if a variable has 5 of fewer values, then it's probably a categorical
                 if len(cov_vals.unique()) <= 5:
                     data = [
-                        patients.loc[cov_vals == key, pdu_name]
+                        patients.loc[cov_vals == key, random_effect_name]
                         for key in cov_vals.unique()
                     ]
                     ax.boxplot(data, positions=cov_vals.unique(), label="MAP estimates")
@@ -745,9 +745,9 @@ class PlottingUtility:
                     )
                     ax.add_artist(anchored_text)
 
-                ax.set_title(f"{pdu_name} as a function of {cov_name}")
+                ax.set_title(f"{random_effect_name} as a function of {cov_name}")
                 ax.set_xlabel(f"{cov_name} (covariate)")
-                ax.set_ylabel(f"{pdu_name} (MAP)")
+                ax.set_ylabel(f"{random_effect_name} (MAP)")
                 ax.legend(fontsize="small", loc=2)
         if not smoke_test:
             plt.tight_layout()
@@ -878,7 +878,7 @@ class PlottingUtility:
         if not hasattr(self.model_diag.sampler, "map"):
             raise Exception("Call sample_conditional_distribution() first")
         sampler, model = self.model_diag.sampler, self.model_diag.model
-        pdus, n = model.pdu_names, len(model.pdu_names)
+        param_names, n = model.random_effect_names, len(model.random_effect_names)
         # Setting up the colors for the population model, conditional samples and MAP
         pop_cmap = plt.cm.Greys
         colors = {
@@ -926,7 +926,7 @@ class PlottingUtility:
                 ax.text(
                     0.25,
                     0.8,
-                    f"r(η_{pdus[i]}, η_{pdus[j]})",
+                    f"r(η_{param_names[i]}, η_{param_names[j]})",
                     fontsize=8,
                     transform=ax.transAxes,
                 )
@@ -958,7 +958,7 @@ class PlottingUtility:
                     linewidth=2.5,
                     zorder=0,
                 )
-                ax.set_title(f"η_{pdus[i]}")
+                ax.set_title(f"η_{param_names[i]}")
                 ax.set_yticks([])
             else:
                 # Share the y axis only between scatter plots: the diagonal holds densities
@@ -966,7 +966,7 @@ class PlottingUtility:
                     ax.sharey(axes[i, 0])
                     ax.tick_params(axis="y", labelleft=False)
                 else:
-                    ax.set_ylabel(f"η_{pdus[i]}")
+                    ax.set_ylabel(f"η_{param_names[i]}")
                 ax.scatter(
                     cond[:, j],
                     cond[:, i],
@@ -1000,7 +1000,7 @@ class PlottingUtility:
                     zorder=0,
                 )
             if i == n - 1:
-                ax.set_xlabel(f"η_{pdus[j]}")
+                ax.set_xlabel(f"η_{param_names[j]}")
 
         handles, labels = axes[0, 0].get_legend_handles_labels()
         handles = [Patch(facecolor=colors["POP"], edgecolor=None)] + handles

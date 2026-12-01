@@ -53,7 +53,7 @@ class ImportanceSampler:
     ) -> None:
         etas = conditional_samples.eta_samples
 
-        nb_samples, nb_patients, nb_pdu = etas.shape
+        nb_samples, nb_patients, nb_random_effects = etas.shape
         assert (
             nb_samples > 1
         ), "Need more than one sample to estimate the student distribution."

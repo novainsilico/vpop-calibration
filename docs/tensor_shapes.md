@@ -12,7 +12,7 @@ best = samples.log_prob.argmax(dim=0)  # (P,)
 |---|---|---|
 | `C` | Number of MCMC chains | `model.nb_chains` |
 | `P` | Number of patients | `model.nb_patients` |
-| `D` | Number of PDUs | `model.nb_pdu` |
+| `D` | Number of random-effect parameters | `model.nb_random_effects` |
 | `F` | Number of fixed effects (MI + survival coeffs) | `model.num_fixed_effects()` |
 | `Y` | Number of observations | `data.nb_total_observations` |
 | `N` | Number of samples | `nb_samples` |

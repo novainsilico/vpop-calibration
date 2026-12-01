@@ -81,13 +81,13 @@ def synthetic_config() -> Config:
 @pytest.fixture
 def model_params() -> dict:
     return {
-        "pdu": {"amplitude": {"prior": 1.5, "prior_omega": 0.5**2}},
+        "random_effect_parameters": {"amplitude": {"initial_value": 1.5, "initial_omega": 0.5**2}},
         "model_intrinsic": {
-            "mi_1": {"prior": 0.015},
-            "mi_2": {"prior": 0.25},
-            "mi_3": {"prior": 0.08},
-            "mi_4": {"prior": 0.20},
-            "mi_5": {"prior": 0.12},
+            "mi_1": {"initial_value": 0.015},
+            "mi_2": {"initial_value": 0.25},
+            "mi_3": {"initial_value": 0.08},
+            "mi_4": {"initial_value": 0.20},
+            "mi_5": {"initial_value": 0.12},
         },
         "error_model": {
             "signal": {"error_type": "additive", "initial_variance": 0.2**2}

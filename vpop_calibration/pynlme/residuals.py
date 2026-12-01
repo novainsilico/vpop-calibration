@@ -14,23 +14,23 @@ class ResidualErrorEstimates(NamedTuple):
     proportional_output: torch.Tensor  # bool, size (nb_outputs,)
 
     @classmethod
-    def from_priors(
+    def from_initial_values(
         cls,
-        error_model_priors: dict[str, ErrorModel],
+        error_models: dict[str, ErrorModel],
         output_names: list[str],
     ) -> "ResidualErrorEstimates":
-        """Build the initial estimates from the user-specified priors."""
+        """Build the initial estimates from the user-specified initial values."""
         empty_error_model = ErrorModel(
             error_type="survival",
             initial_variance=None,
             initial_variance_add=None,
             initial_variance_prop=None,
         )
-        priors = [
-            error_model_priors.get(name, empty_error_model) for name in output_names
+        error_models_per_output = [
+            error_models.get(name, empty_error_model) for name in output_names
         ]
-        variances = [prior.variance_components for prior in priors]
-        active = [prior.active_components for prior in priors]
+        variances = [em.variance_components for em in error_models_per_output]
+        active = [em.active_components for em in error_models_per_output]
         return cls(
             additive_variance=torch.as_tensor(
                 [var[0] for var in variances], device=device

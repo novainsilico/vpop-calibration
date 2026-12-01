@@ -10,18 +10,18 @@ from vpop_calibration.structural_model.analytical import StructuralAnalytical
 
 @pytest.fixture(scope="function")
 def sample_inputs(np_rng) -> tuple[dict, pd.DataFrame, StructuralModel]:
-    priors = {
-        "model_intrinsic": {"mi_1": {"prior": 10.0}},
-        "pdu": {
+    input_params = {
+        "model_intrinsic": {"mi_1": {"initial_value": 10.0}},
+        "random_effect_parameters": {
             "pdu_1": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
-                "covariates": {"foo": {"coef_name": "coef_foo_pdu1", "prior": 0.5}},
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
+                "covariate_effects": {"foo": {"coef_name": "coef_foo_pdu1", "initial_value": 0.5}},
             },
             "pdu_2": {
-                "prior": 10.0,
-                "prior_omega": 0.1,
-                "covariates": {"foo": {"coef_name": "coef_foo_pdu2", "prior": 0.5}},
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
+                "covariate_effects": {"foo": {"coef_name": "coef_foo_pdu2", "initial_value": 0.5}},
                 "constraint": {"low": 1.0, "high": 100.0},
             },
         },
@@ -29,7 +29,7 @@ def sample_inputs(np_rng) -> tuple[dict, pd.DataFrame, StructuralModel]:
             "out_1": {"error_type": "additive", "initial_variance": 0.1},
             "out_2": {"error_type": "proportional", "initial_variance": 0.5},
         },
-        "pdk": ["pdk_1"],
+        "covariates": ["pdk_1"],
     }
     protocol_arms = ["arm-A", "arm-B"]
     patients = {
@@ -58,17 +58,17 @@ def sample_inputs(np_rng) -> tuple[dict, pd.DataFrame, StructuralModel]:
         protocol_design=protocol_design,
     )
 
-    return priors, df, struct_model
+    return input_params, df, struct_model
 
 
 def test_nlme_interface(sample_inputs):
-    priors, df, struct_model = sample_inputs
-    _nlme_model = NlmeModel(df=df, input_params=priors, structural_model=struct_model)
+    input_params, df, struct_model = sample_inputs
+    _nlme_model = NlmeModel(df=df, input_params=input_params, structural_model=struct_model)
 
 
 def test_state_dict(sample_inputs):
-    priors, df, struct_model = sample_inputs
-    nlme_model = NlmeModel(df=df, input_params=priors, structural_model=struct_model)
+    input_params, df, struct_model = sample_inputs
+    nlme_model = NlmeModel(df=df, input_params=input_params, structural_model=struct_model)
     state_dict = nlme_model.get_state_dict()
     _new_nlme_model = NlmeModel.from_state_dict(
         state_dict=state_dict, df=df, structural_model=struct_model
@@ -86,8 +86,8 @@ def test_state_dict(sample_inputs):
 
 
 def test_save_load(sample_inputs, tmp_path):
-    priors, df, struct_model = sample_inputs
-    nlme_model = NlmeModel(df=df, input_params=priors, structural_model=struct_model)
+    input_params, df, struct_model = sample_inputs
+    nlme_model = NlmeModel(df=df, input_params=input_params, structural_model=struct_model)
     nlme_model.optimizer.run()
     nlme_model.sample_conditional_distribution()
 

@@ -16,7 +16,7 @@ from vpop_calibration.api import (
 )
 
 # Mirrors examples/synthetic/random_effects.ipynb: a one-observation-per-output
-# log-normal NLME identifiability benchmark (5 correlated PDUs, additive noise).
+# log-normal NLME identifiability benchmark (5 correlated random-effect parameters, additive noise).
 DIMENSION = 5
 OUTPUT_NAMES = [f"y_{j + 1}" for j in range(DIMENSION)]
 
@@ -91,8 +91,8 @@ def synthetic_config() -> Config:
 @pytest.fixture
 def model_params() -> dict:
     return {
-        "pdu": {
-            f"x_{j + 1}": {"prior": 10, "prior_omega": 3} for j in range(DIMENSION)
+        "random_effect_parameters": {
+            f"x_{j + 1}": {"initial_value": 10, "initial_omega": 3} for j in range(DIMENSION)
         },
         "error_model": {
             f"y_{j + 1}": {"error_type": "additive", "initial_variance": 4.0}

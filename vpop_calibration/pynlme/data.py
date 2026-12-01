@@ -132,39 +132,39 @@ class ObsData:
                 }
             )
 
-    def init_pdk_values(self, pdk_names: list[str]) -> None:
-        """Generate per-patient PDK tensors
+    def init_covariate_values(self, covariate_names: list[str]) -> None:
+        """Generate per-patient covariate tensors
 
-        Once initialized they are stored in `self.patients_pdk[patient_id]` and `self.patients_pdk_full`.
+        Once initialized they are stored in `self.patients_covariates[patient_id]` and `self.patients_covariates_full`.
 
         Args:
-            pdk_names (list[str]): The name of the known parameters which are to be assembled as pdk. Must appear in the data set columns.
+            covariate_names (list[str]): The names of the covariates which are to be assembled as structural model inputs. Must appear in the data set columns.
         """
-        assert set(pdk_names) <= set(
+        assert set(covariate_names) <= set(
             self.descriptors_known
-        ), f"Unknown PDK: {set(pdk_names) - set(self.descriptors_known)}"
-        self.pdk_names = pdk_names
-        self.nb_pdk = len(pdk_names)
-        self.patients_pdk = {}
+        ), f"Unknown covariate: {set(covariate_names) - set(self.descriptors_known)}"
+        self.covariate_names = covariate_names
+        self.nb_covariates = len(covariate_names)
+        self.patients_covariates = {}
         for patient in self.patients:
-            if self.nb_pdk > 0:
+            if self.nb_covariates > 0:
                 row = self.patients_df.loc[
                     self.patients_df["id"] == patient
                 ].drop_duplicates()
-                self.patients_pdk.update(
+                self.patients_covariates.update(
                     {
                         patient: torch.as_tensor(
-                            row[self.pdk_names].values,
+                            row[self.covariate_names].values,
                             device=device,
                             dtype=default_dtype,
                         )
                     }
                 )
             else:
-                self.patients_pdk.update({patient: torch.empty((1, 0), device=device)})
-        # Store the full pdk tensor on the device
-        self.patients_pdk_full = torch.cat(
-            [self.patients_pdk[ind] for ind in self.patients]
+                self.patients_covariates.update({patient: torch.empty((1, 0), device=device)})
+        # Store the full covariates tensor on the device
+        self.patients_covariates_full = torch.cat(
+            [self.patients_covariates[ind] for ind in self.patients]
         ).to(device)
 
     def remap_all_indexings(

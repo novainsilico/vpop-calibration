@@ -115,17 +115,17 @@ class IterSummary(NamedTuple):
         iteration: int,
         estimates: PopEstimates,
         beta_names: list[str],
-        pdu_names: list[str],
+        random_effect_names: list[str],
         covariate_coeff_names: list[str],
         mi_names: list[str],
         output_names: list[str],
         surv_coeffs_names: list[str],
     ) -> "IterSummary":
         mu_dict: dict[str, float] = {
-            pdu: estimates.beta[beta_names.index(pdu)].item() for pdu in pdu_names
+            name: estimates.beta[beta_names.index(name)].item() for name in random_effect_names
         }
         omega_dict: dict[str, float] = {
-            pdu: estimates.omega[i, i].item() for i, pdu in enumerate(pdu_names)
+            name: estimates.omega[i, i].item() for i, name in enumerate(random_effect_names)
         }
         mi_dict: dict[str, float] = {
             mi: estimates.model_intrinsic[i].item() for i, mi in enumerate(mi_names)
