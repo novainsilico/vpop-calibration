@@ -1070,3 +1070,43 @@ class PlottingUtility:
             plt.tight_layout(rect=(0, legend_height, 1, 1))
             plt.show()
         plt.close(fig)
+
+    def distance_to_maximum(
+        self,
+        max_parameters: int = 40,
+        row_height: float = 0.3,
+    ) -> None:
+        if self.model_diag.standard_errors is None:
+            self.model_diag.compute_fisher_information_matrix()
+        standard_errors = self.model_diag.standard_errors
+
+        distance = standard_errors["distance_to_maximum"]
+        title = "Distance from the estimates to the maximum likelihood"
+        if len(distance) > max_parameters:
+            largest = distance.abs().sort_values(ascending=False).index[:max_parameters]
+            distance = distance[distance.index.isin(largest)]
+            title += f"\n({max_parameters} largest distances out of {len(standard_errors)})"
+        uncertainty = 1.96 * standard_errors.loc[distance.index, "distance_to_maximum_sd"]
+
+        fig, ax = plt.subplots(figsize=(7, max(2.0, 1.4 + row_height * len(distance))))
+        ax.errorbar(
+            distance,
+            distance.index,
+            xerr=uncertainty,
+            fmt="o",
+            linewidth=2,
+            label="Distance and its 95 % uncertainty (narrower with more conditional samples)",
+        )
+        for bound in (-1, 1):
+            ax.axvline(bound, color="grey", linestyle="--", linewidth=0.8)
+        ax.axvline(0, color="black", linewidth=1)
+        ax.set_ylim(len(distance) - 0.5, -0.5)
+        ax.set_xlabel("Distance to the maximum likelihood, in standard errors of the estimate")
+        ax.set_title(title)
+        fig.legend(loc="lower center", frameon=False)
+        legend_height = 0.45 / fig.get_figheight()
+
+        if not smoke_test:
+            plt.tight_layout(rect=(0, legend_height, 1, 1))
+            plt.show()
+        plt.close(fig)
