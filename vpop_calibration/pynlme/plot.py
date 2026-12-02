@@ -698,7 +698,9 @@ class PlottingUtility:
             cov_vals = patients.get(cov_name)
             for j in range(len(random_effect_names)):
                 random_effect_name = random_effect_names[j]
-                random_effect = model.input_params.random_effect_parameters[random_effect_name]
+                random_effect = model.input_params.random_effect_parameters[
+                    random_effect_name
+                ]
                 ax = axes[j + i * nb_random_effects]
                 map = patients.get(random_effect_name)
                 phi_ref = betas[model.beta_names.index(random_effect_name)]
@@ -713,7 +715,9 @@ class PlottingUtility:
                 x = np.linspace(cov_vals.min(), cov_vals.max(), 100)
                 ax.plot(
                     x,
-                    inverse_transform_param(phi_ref + slope * x, random_effect.constraint),
+                    inverse_transform_param(
+                        phi_ref + slope * x, random_effect.constraint
+                    ),
                     linestyle="--",
                     color="green",
                     label="Typical value\n(other covariates at median)",
@@ -1075,7 +1079,7 @@ class PlottingUtility:
     def fisher_information_diagnostics(
         self,
         row_height: float = 0.27,
-        figure_width: float = 22,
+        figure_width: float = 7,
     ) -> None:
         if self.model_diag.normalized_scores is None:
             self.model_diag.compute_normalized_scores()
@@ -1091,15 +1095,15 @@ class PlottingUtility:
 
         names = list(normalized_scores.index)
         positions = np.arange(len(names))
-        fig, axes = plt.subplots(
-            1,
-            4,
-            figsize=(figure_width, max(4.6, 2.2 + row_height * len(names))),
-            gridspec_kw={"width_ratios": [1, 1.1, 0.8, 0.8]},
-            layout="constrained",
-        )
+        figure_height = max(2.5, 1.4 + row_height * len(names))
 
-        ax = axes[0]
+        def show(fig):
+            if not smoke_test:
+                plt.tight_layout()
+                plt.show()
+            plt.close(fig)
+
+        fig, ax = plt.subplots(figsize=(figure_width, figure_height))
         ax.axvspan(-1.96, 1.96, color="grey", alpha=0.2, linewidth=0)
         ax.barh(positions, normalized_scores["z_score"], height=0.6)
         ax.axvline(0, color="black", linewidth=1)
@@ -1110,16 +1114,14 @@ class PlottingUtility:
         )
         ax.set_title("Normalized score")
         ax.grid(True, axis="x", linestyle="--", alpha=0.3)
+        show(fig)
 
-        ax = axes[1]
-        if information is None:
-            ax.axis("off")
-            ax.text(0.02, 0.97, "Not available", va="top", transform=ax.transAxes)
-        else:
+        if information is not None:
             scales = np.sqrt(np.abs(np.diag(information.values)))
             scales[scales == 0] = 1.0
             scaled_information = information.values / np.outer(scales, scales)
             nb_negative = int((np.linalg.eigvalsh(scaled_information) <= 0).sum())
+            fig, ax = plt.subplots(figsize=(figure_width + 1.5, figure_height + 2))
             image = ax.imshow(
                 scaled_information, cmap="RdBu_r", vmin=-1, vmax=1, aspect="auto"
             )
@@ -1127,56 +1129,49 @@ class PlottingUtility:
             ax.set_yticks(positions, names)
             fig.colorbar(image, ax=ax, shrink=0.7)
             ax.set_title(
-                "Fisher information matrix, each coefficient divided by sqrt(I_kk * I_ll)\n"
+                "Normalized Fisher information matrix\n"
                 f"{nb_negative} direction(s) of negative curvature out of {len(names)}"
             )
+            show(fig)
 
-        axes[2].set_title("Standard errors")
-        axes[3].set_title("Distance to the maximum likelihood")
-        if error_message is None:
-            ax = axes[2]
-            se = standard_errors["se"].to_numpy()
-            ax.barh(positions, se, height=0.6)
-            for position, value in zip(positions, se):
-                if np.isfinite(value):
-                    ax.text(value, position, f" {value:.3g}", va="center", fontsize=8)
-            if np.isfinite(se).any():
-                ax.set_xlim(0, 1.2 * se[np.isfinite(se)].max())
-            ax.set_yticks(positions, names)
-            ax.set_xlabel("Standard error, on the internal scale")
+        if error_message is not None:
+            print(
+                "Standard errors and distance to the maximum likelihood are not available.\n"
+                + textwrap.fill(error_message, 100)
+            )
+            return
 
-            ax = axes[3]
-            ax.errorbar(
-                standard_errors["distance_to_maximum"],
-                positions,
-                xerr=1.96 * standard_errors["distance_to_maximum_sd"],
-                fmt="o",
-                linewidth=2,
-            )
-            for bound in (-1, 1):
-                ax.axvline(bound, color="grey", linestyle="--", linewidth=0.8)
-            ax.axvline(0, color="black", linewidth=1)
-            ax.set_yticks(positions, [])
-            ax.set_xlabel(
-                "Distance, in standard errors of the estimate\n(bar: 95 % uncertainty, narrower with more conditional samples)"
-            )
-            for ax in axes[2:]:
-                ax.set_ylim(len(names) - 0.5, -0.5)
-                ax.grid(True, axis="x", linestyle="--", alpha=0.3)
-        else:
-            axes[2].axis("off")
-            axes[2].text(
-                0.02,
-                0.97,
-                "Not available\n\n" + textwrap.fill(error_message, 42),
-                va="top",
-                transform=axes[2].transAxes,
-            )
-            axes[3].axis("off")
-            axes[3].text(
-                0.02, 0.97, "Not available", va="top", transform=axes[3].transAxes
-            )
+        se = standard_errors["se"].to_numpy()
+        fig, ax = plt.subplots(figsize=(figure_width, figure_height))
+        ax.barh(positions, se, height=0.6)
+        for position, value in zip(positions, se):
+            if np.isfinite(value):
+                ax.text(value, position, f" {value:.3g}", va="center", fontsize=8)
+        if np.isfinite(se).any():
+            ax.set_xlim(0, 1.2 * se[np.isfinite(se)].max())
+        ax.set_yticks(positions, names)
+        ax.set_ylim(len(names) - 0.5, -0.5)
+        ax.set_xlabel("Standard error, on the internal scale")
+        ax.set_title("Standard errors")
+        ax.grid(True, axis="x", linestyle="--", alpha=0.3)
+        show(fig)
 
-        if not smoke_test:
-            plt.show()
-        plt.close(fig)
+        fig, ax = plt.subplots(figsize=(figure_width, figure_height))
+        ax.errorbar(
+            standard_errors["distance_to_maximum"],
+            positions,
+            xerr=1.96 * standard_errors["distance_to_maximum_sd"],
+            fmt="o",
+            linewidth=2,
+        )
+        for bound in (-1, 1):
+            ax.axvline(bound, color="grey", linestyle="--", linewidth=0.8)
+        ax.axvline(0, color="black", linewidth=1)
+        ax.set_yticks(positions, names)
+        ax.set_ylim(len(names) - 0.5, -0.5)
+        ax.set_xlabel(
+            "Distance, in standard errors of the estimate\n(bar: 95 % uncertainty, narrower with more conditional samples)"
+        )
+        ax.set_title("Distance to the maximum likelihood")
+        ax.grid(True, axis="x", linestyle="--", alpha=0.3)
+        show(fig)
