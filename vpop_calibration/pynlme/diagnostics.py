@@ -726,7 +726,7 @@ class ModelDiagnostics:
         )
 
     def compute_mean_hessians(
-        self, relative_step: float = 1e-3
+        self, relative_step: float = 1e-4
     ) -> tuple[torch.Tensor, list[str]]:
         """Hessian of log p(y_i, phi_i; theta) at the estimates, by second-order
         finite differences, per (patient i, parameter k, parameter l), on the internal scale.
@@ -787,7 +787,7 @@ class ModelDiagnostics:
                 ) / (4 * steps[k] * steps[j])
         return hessians, names
 
-    def compute_fisher_information_matrix(self, relative_step: float = 1e-3) -> None:
+    def compute_fisher_information_matrix(self, relative_step: float = 1e-4) -> None:
         """Observed Fisher information by Louis' formula, on the internal scale:
         I = - sum_i (mean_m H_i(m) + cov_m(g_i(m))), standard errors se_k = sqrt((I^-1)_kk).
         """
@@ -814,9 +814,20 @@ class ModelDiagnostics:
         self.fisher_information_matrix = pd.DataFrame(
             information.cpu().numpy(), index=names, columns=names
         )
-        if torch.linalg.eigvalsh(information).min() <= 0 and not smoke_test:
+        scales = torch.sqrt(torch.diagonal(information).abs()).clamp_min(1e-300)
+        eigenvalues, eigenvectors = torch.linalg.eigh(
+            information / (scales[:, None] * scales[None, :])
+        )
+        if eigenvalues.min() <= 0 and not smoke_test:
+            weights = (eigenvectors[:, eigenvalues <= 0] ** 2).sum(dim=1)
+            most_involved = [
+                names[k]
+                for k in torch.argsort(weights, descending=True)[:5]
+                if weights[k] >= min(0.25, weights.max())
+            ]
             raise ValueError(
-                "The Fisher information matrix is not positive definite: the estimates are not at an interior maximum of the likelihood, so the standard errors are not available. Possible causes: SAEM has not converged, there are too few conditional samples, or a parameter cannot be estimated from the data (for example a correlation close to 1 or -1 in Omega)."
+                "The Fisher information matrix is not positive definite: the estimates are not at an interior maximum of the likelihood, so the standard errors are not available. Possible causes: SAEM has not converged, there are too few conditional samples, or a parameter cannot be estimated from the data (for example a correlation close to 1 or -1 in Omega). "
+                f"Parameters most involved in the directions of negative curvature: {', '.join(most_involved)}."
             )
         covariance = torch.linalg.inv(information)
         standard_errors = torch.sqrt(torch.diagonal(covariance))

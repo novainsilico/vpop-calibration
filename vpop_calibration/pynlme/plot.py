@@ -1,3 +1,4 @@
+import textwrap
 from matplotlib.offsetbox import AnchoredText
 import pandas as pd
 import numpy as np
@@ -1071,42 +1072,111 @@ class PlottingUtility:
             plt.show()
         plt.close(fig)
 
-    def distance_to_maximum(
+    def fisher_information_diagnostics(
         self,
-        max_parameters: int = 40,
-        row_height: float = 0.3,
+        row_height: float = 0.27,
+        figure_width: float = 22,
     ) -> None:
+        if self.model_diag.normalized_scores is None:
+            self.model_diag.compute_normalized_scores()
+        error_message = None
         if self.model_diag.standard_errors is None:
-            self.model_diag.compute_fisher_information_matrix()
+            try:
+                self.model_diag.compute_fisher_information_matrix()
+            except ValueError as error:
+                error_message = str(error)
+        normalized_scores = self.model_diag.normalized_scores
+        information = self.model_diag.fisher_information_matrix
         standard_errors = self.model_diag.standard_errors
 
-        distance = standard_errors["distance_to_maximum"]
-        title = "Distance from the estimates to the maximum likelihood"
-        if len(distance) > max_parameters:
-            largest = distance.abs().sort_values(ascending=False).index[:max_parameters]
-            distance = distance[distance.index.isin(largest)]
-            title += f"\n({max_parameters} largest distances out of {len(standard_errors)})"
-        uncertainty = 1.96 * standard_errors.loc[distance.index, "distance_to_maximum_sd"]
-
-        fig, ax = plt.subplots(figsize=(7, max(2.0, 1.4 + row_height * len(distance))))
-        ax.errorbar(
-            distance,
-            distance.index,
-            xerr=uncertainty,
-            fmt="o",
-            linewidth=2,
-            label="Distance and its 95 % uncertainty (narrower with more conditional samples)",
+        names = list(normalized_scores.index)
+        positions = np.arange(len(names))
+        fig, axes = plt.subplots(
+            1,
+            4,
+            figsize=(figure_width, max(4.6, 2.2 + row_height * len(names))),
+            gridspec_kw={"width_ratios": [1, 1.1, 0.8, 0.8]},
+            layout="constrained",
         )
-        for bound in (-1, 1):
-            ax.axvline(bound, color="grey", linestyle="--", linewidth=0.8)
+
+        ax = axes[0]
+        ax.axvspan(-1.96, 1.96, color="grey", alpha=0.2, linewidth=0)
+        ax.barh(positions, normalized_scores["z_score"], height=0.6)
         ax.axvline(0, color="black", linewidth=1)
-        ax.set_ylim(len(distance) - 0.5, -0.5)
-        ax.set_xlabel("Distance to the maximum likelihood, in standard errors of the estimate")
-        ax.set_title(title)
-        fig.legend(loc="lower center", frameon=False)
-        legend_height = 0.45 / fig.get_figheight()
+        ax.set_yticks(positions, names)
+        ax.set_ylim(len(names) - 0.5, -0.5)
+        ax.set_xlabel(
+            "Score divided by the standard deviation of its sampling error\n(grey: ±1.96, expected at the maximum likelihood)"
+        )
+        ax.set_title("Normalized score")
+        ax.grid(True, axis="x", linestyle="--", alpha=0.3)
+
+        ax = axes[1]
+        if information is None:
+            ax.axis("off")
+            ax.text(0.02, 0.97, "Not available", va="top", transform=ax.transAxes)
+        else:
+            scales = np.sqrt(np.abs(np.diag(information.values)))
+            scales[scales == 0] = 1.0
+            scaled_information = information.values / np.outer(scales, scales)
+            nb_negative = int((np.linalg.eigvalsh(scaled_information) <= 0).sum())
+            image = ax.imshow(
+                scaled_information, cmap="RdBu_r", vmin=-1, vmax=1, aspect="auto"
+            )
+            ax.set_xticks(positions, names, rotation=70, ha="right")
+            ax.set_yticks(positions, names)
+            fig.colorbar(image, ax=ax, shrink=0.7)
+            ax.set_title(
+                "Fisher information matrix, each coefficient divided by sqrt(I_kk * I_ll)\n"
+                f"{nb_negative} direction(s) of negative curvature out of {len(names)}"
+            )
+
+        axes[2].set_title("Standard errors")
+        axes[3].set_title("Distance to the maximum likelihood")
+        if error_message is None:
+            ax = axes[2]
+            se = standard_errors["se"].to_numpy()
+            ax.barh(positions, se, height=0.6)
+            for position, value in zip(positions, se):
+                if np.isfinite(value):
+                    ax.text(value, position, f" {value:.3g}", va="center", fontsize=8)
+            if np.isfinite(se).any():
+                ax.set_xlim(0, 1.2 * se[np.isfinite(se)].max())
+            ax.set_yticks(positions, names)
+            ax.set_xlabel("Standard error, on the internal scale")
+
+            ax = axes[3]
+            ax.errorbar(
+                standard_errors["distance_to_maximum"],
+                positions,
+                xerr=1.96 * standard_errors["distance_to_maximum_sd"],
+                fmt="o",
+                linewidth=2,
+            )
+            for bound in (-1, 1):
+                ax.axvline(bound, color="grey", linestyle="--", linewidth=0.8)
+            ax.axvline(0, color="black", linewidth=1)
+            ax.set_yticks(positions, [])
+            ax.set_xlabel(
+                "Distance, in standard errors of the estimate\n(bar: 95 % uncertainty, narrower with more conditional samples)"
+            )
+            for ax in axes[2:]:
+                ax.set_ylim(len(names) - 0.5, -0.5)
+                ax.grid(True, axis="x", linestyle="--", alpha=0.3)
+        else:
+            axes[2].axis("off")
+            axes[2].text(
+                0.02,
+                0.97,
+                "Not available\n\n" + textwrap.fill(error_message, 42),
+                va="top",
+                transform=axes[2].transAxes,
+            )
+            axes[3].axis("off")
+            axes[3].text(
+                0.02, 0.97, "Not available", va="top", transform=axes[3].transAxes
+            )
 
         if not smoke_test:
-            plt.tight_layout(rect=(0, legend_height, 1, 1))
             plt.show()
         plt.close(fig)
