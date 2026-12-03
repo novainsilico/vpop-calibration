@@ -560,12 +560,12 @@ class ModelDiagnostics:
             )
             pred_lower = (
                 pred_q_batch.groupby(["bin", "quantile"])
-                .quantile(1 - precision)
+                .quantile((1 - precision) / 2)
                 .rename("pred_lower")
             )
             pred_upper = (
                 pred_q_batch.groupby(["bin", "quantile"])
-                .quantile(precision)
+                .quantile((1 + precision) / 2)
                 .rename("pred_upper")
             )
 

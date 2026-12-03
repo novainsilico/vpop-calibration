@@ -87,7 +87,7 @@ Simulations come from the fitted population distribution.
 Each replicate preserves the observed study design and observation times, draws fresh population random effects, and adds residual noise.  
 The bands show the variation of each sample quantile across simulations. The defaults are:
   * `quantiles = [0.05, 0.5, 0.95]`: 5th, 50th and 95th percentiles.
-  * `precision = 0.95`: bands around each quantiles are central 90% simulation bands: lower bound is the 5th percentile, upper bound is the 95th (= the precision) percentile.
+  * `precision = 0.95`: bands around each quantile are central 95% simulation bands: lower bound is the 2.5th percentile, upper bound is the 97.5th percentile.
 
 ![vpc](./vpc.png)
 
