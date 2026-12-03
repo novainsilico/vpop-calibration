@@ -22,7 +22,6 @@ requires-python = ">=3.12,<3.15"
 [tool.poetry.dependencies]
 torch = ">=2.10.0"
 scipy = ">=1.16.3, <2.0.0"
-uuid = ">=1.30,<2.0"
 pandas = ">=2.2.2,<3.0.0"
 numpy = ">=2.3.4,<3.0.0"
 pydantic = ">=2.13.0,<3.0.0"
