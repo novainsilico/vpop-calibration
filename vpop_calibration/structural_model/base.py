@@ -41,7 +41,13 @@ class StructuralModel:
         self, vpop: pd.DataFrame, obs_df: pd.DataFrame
     ) -> pd.DataFrame:
         obs_df_validated = ObsDataSchema.validate(obs_df)
-        obs_index = DataIndex.from_dataframe(obs_df_validated)
+        obs_index = DataIndex.from_dataframe(
+            obs_df_validated
+        ).remap_observation_index(
+            new_output_names=self.output_names,
+            new_protocol_arms=self.protocol_arms,
+            new_tasks=self.task_names,
+        )
         # The patients in the vpop data frame have no reason to be in the correct order, so enforce the ordering here
         patient_data_validated = patientDataSchema.validate(vpop)
         patients_order = pd.DataFrame({"id": obs_index.id.ref_values})

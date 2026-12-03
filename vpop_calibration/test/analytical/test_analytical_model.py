@@ -224,3 +224,47 @@ def test_analytical_two_arms_two_overrides():
         max_circumference_multiplicator=torch.tensor([1.1, 1.1, 1.1, 1.25, 1.25, 1.25]),
     ).reshape((num_chains, nb_patients * nb_timesteps))
     assert_close(actual_y, expected_y)
+
+
+def test_simulate_from_df_follows_model_output_order():
+    def two_outputs(k, t):
+        return torch.cat([2 * k, 20 * k], dim=-1)
+
+    struct_model = StructuralAnalytical(two_outputs, ["z", "a"])
+    vpop = pd.DataFrame({"id": ["p1"], "protocol_arm": ["identity"], "k": [1.0]})
+    obs_df = pd.DataFrame(
+        {
+            "id": ["p1", "p1"],
+            "output_name": ["z", "a"],
+            "protocol_arm": ["identity", "identity"],
+            "time": [0.0, 0.0],
+            "value": [0.0, 0.0],
+        }
+    )
+    sim_df = struct_model.simulate_from_df(vpop=vpop, obs_df=obs_df)
+    assert sim_df["predicted_value"].tolist() == [2.0, 20.0]
+
+
+def test_simulate_from_df_follows_model_protocol_order():
+    def dosed(k, t, dose):
+        return k * dose
+
+    struct_model = StructuralAnalytical(
+        dosed,
+        ["y"],
+        protocol_design=pd.DataFrame(
+            {"protocol_arm": ["z", "a"], "dose": [10.0, 100.0]}
+        ),
+    )
+    vpop = pd.DataFrame({"id": ["p1"], "protocol_arm": ["a"], "k": [2.0]})
+    obs_df = pd.DataFrame(
+        {
+            "id": ["p1"],
+            "output_name": ["y"],
+            "protocol_arm": ["a"],
+            "time": [0.0],
+            "value": [0.0],
+        }
+    )
+    sim_df = struct_model.simulate_from_df(vpop=vpop, obs_df=obs_df)
+    assert sim_df["predicted_value"].tolist() == [200.0]
