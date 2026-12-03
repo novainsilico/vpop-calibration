@@ -150,6 +150,7 @@ class ModelDiagnostics:
         self.normalized_scores: pd.DataFrame | None = None
         self.fisher_information_matrix: pd.DataFrame | None = None
         self.standard_errors: pd.DataFrame | None = None
+        self.estimation_verdict: tuple[str, str] | None = None
 
     def get_state_dict(self) -> dict[str, Any]:
         state_dict = {
@@ -184,6 +185,7 @@ class ModelDiagnostics:
         self.normalized_scores = None
         self.fisher_information_matrix = None
         self.standard_errors = None
+        self.estimation_verdict = None
 
     def compute_iwres(self) -> None:
         """Compute Individual Weighted Residuals (IWRES), following the formula :
@@ -866,3 +868,73 @@ class ModelDiagnostics:
             },
             index=names,
         )
+
+    def compute_estimation_verdict(
+        self,
+        max_distance: float = 1.0,
+        max_normalized_score: float = 3.0,
+        max_correlation: float = 0.95,
+    ) -> None:
+        # Recompute the score and the Fisher information matrix from the current conditional samples
+        self.fisher_information_matrix = None
+        self.standard_errors = None
+        self.compute_normalized_scores()
+        fisher_information_error = None
+        try:
+            self.compute_fisher_information_matrix()
+        except ValueError as error:
+            fisher_information_error = str(error)
+
+        advice = "Run SAEM with more iterations or more MCMC transitions per iteration, or start from other initial values."
+        # Parameters whose score is too far from zero to be explained by sampling noise
+        z_scores = self.normalized_scores["z_score"]
+        far_from_zero = list(z_scores.index[z_scores.abs() > max_normalized_score])
+
+        # Largest correlation between two random effects: close to 1, Omega cannot be inverted
+        omega = self.model.current_params.omega
+        standard_deviations = torch.sqrt(torch.diagonal(omega))
+        correlations = omega / (
+            standard_deviations[:, None] * standard_deviations[None, :]
+        )
+        correlations = torch.tril(correlations, diagonal=-1).abs()
+        row, col = divmod(int(torch.argmax(correlations)), omega.shape[0])
+        largest_correlation = correlations[row, col].item()
+
+        # Case 1: the Fisher information matrix is positive definite, so the distance to the maximum is known
+        if self.standard_errors is not None:
+            distance = self.standard_errors["distance_to_maximum"]
+            uncertainty = 1.96 * self.standard_errors["distance_to_maximum_sd"]
+            too_far = list(distance.index[~(distance.abs() <= max_distance)])
+            if too_far:
+                self.estimation_verdict = (
+                    "not_converged",
+                    f"SAEM has not converged: {', '.join(too_far)} are more than {max_distance:g} standard error away from the maximum likelihood, so the standard errors are not reliable. {advice}",
+                )
+                return
+            message = f"The estimates are reliable: they are within {max_distance:g} standard error of the maximum likelihood, and the likelihood has the shape of a bell around them. The standard errors can be used."
+            imprecise = list(distance.index[~(uncertainty <= max_distance)])
+            if imprecise:
+                message += f" The distance to the maximum likelihood is known too imprecisely for {', '.join(imprecise)}: draw more conditional samples to confirm."
+            self.estimation_verdict = ("reliable", message)
+        # Case 2: no positive definite matrix and a score far from zero
+        elif far_from_zero:
+            self.estimation_verdict = (
+                "not_converged",
+                f"SAEM has not converged: the slope of the log-likelihood is not zero for {', '.join(far_from_zero)}, so the standard errors are not available. {advice}",
+            )
+        # Case 3: score close to zero, but Omega cannot be inverted (or the matrix could not be computed at all)
+        elif (
+            largest_correlation >= max_correlation
+            or self.fisher_information_matrix is None
+        ):
+            names = self.model.random_effect_names
+            self.estimation_verdict = (
+                "model_too_rich",
+                f"The model has too many parameters for the data: the correlation between the random effects of {names[row]} and {names[col]} is estimated at {largest_correlation:.2f}, so Omega is close to a matrix that cannot be inverted and the standard errors are not available. Remove a random effect or use more patients.",
+            )
+        # Case 4: score close to zero and Omega good looking, but the matrix is still not positive definite
+        else:
+            self.estimation_verdict = (
+                "not_conclusive",
+                f"No conclusion: the slope of the log-likelihood is close to zero, but the likelihood does not have the shape of a bell around the estimates. Draw more conditional samples; if the result stays the same, the standard errors cannot be obtained from the Fisher information matrix. {fisher_information_error}",
+            )

@@ -1081,14 +1081,10 @@ class PlottingUtility:
         row_height: float = 0.27,
         figure_width: float = 7,
     ) -> None:
-        if self.model_diag.normalized_scores is None:
-            self.model_diag.compute_normalized_scores()
-        error_message = None
-        if self.model_diag.standard_errors is None:
-            try:
-                self.model_diag.compute_fisher_information_matrix()
-            except ValueError as error:
-                error_message = str(error)
+        if self.model_diag.estimation_verdict is None:
+            self.model_diag.compute_estimation_verdict()
+        status, message = self.model_diag.estimation_verdict
+        print(textwrap.fill(message, 100))
         normalized_scores = self.model_diag.normalized_scores
         information = self.model_diag.fisher_information_matrix
         standard_errors = self.model_diag.standard_errors
@@ -1123,7 +1119,7 @@ class PlottingUtility:
             nb_negative = int((np.linalg.eigvalsh(scaled_information) <= 0).sum())
             fig, ax = plt.subplots(figsize=(figure_width + 1.5, figure_height + 2))
             image = ax.imshow(
-                scaled_information, cmap="RdBu_r", vmin=-1, vmax=1, aspect="auto"
+                scaled_information, cmap="bwr", vmin=-1, vmax=1, aspect="auto"
             )
             ax.set_xticks(positions, names, rotation=70, ha="right")
             ax.set_yticks(positions, names)
@@ -1134,27 +1130,24 @@ class PlottingUtility:
             )
             show(fig)
 
-        if error_message is not None:
-            print(
-                "Standard errors and distance to the maximum likelihood are not available.\n"
-                + textwrap.fill(error_message, 100)
-            )
+        if standard_errors is None:
             return
 
-        se = standard_errors["se"].to_numpy()
-        fig, ax = plt.subplots(figsize=(figure_width, figure_height))
-        ax.barh(positions, se, height=0.6)
-        for position, value in zip(positions, se):
-            if np.isfinite(value):
-                ax.text(value, position, f" {value:.3g}", va="center", fontsize=8)
-        if np.isfinite(se).any():
-            ax.set_xlim(0, 1.2 * se[np.isfinite(se)].max())
-        ax.set_yticks(positions, names)
-        ax.set_ylim(len(names) - 0.5, -0.5)
-        ax.set_xlabel("Standard error, on the internal scale")
-        ax.set_title("Standard errors")
-        ax.grid(True, axis="x", linestyle="--", alpha=0.3)
-        show(fig)
+        if status == "reliable":
+            se = standard_errors["se"].to_numpy()
+            fig, ax = plt.subplots(figsize=(figure_width, figure_height))
+            ax.barh(positions, se, height=0.6)
+            for position, value in zip(positions, se):
+                if np.isfinite(value):
+                    ax.text(value, position, f" {value:.3g}", va="center", fontsize=8)
+            if np.isfinite(se).any():
+                ax.set_xlim(0, 1.2 * se[np.isfinite(se)].max())
+            ax.set_yticks(positions, names)
+            ax.set_ylim(len(names) - 0.5, -0.5)
+            ax.set_xlabel("Standard error, on the internal scale")
+            ax.set_title("Standard errors")
+            ax.grid(True, axis="x", linestyle="--", alpha=0.3)
+            show(fig)
 
         fig, ax = plt.subplots(figsize=(figure_width, figure_height))
         ax.errorbar(
