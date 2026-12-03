@@ -690,7 +690,7 @@ class ModelDiagnostics:
     def independent_score_samples(self, scores: torch.Tensor) -> torch.Tensor:
         """Mean score per MCMC chain: the chains are independent, the samples of one chain
         are not. With a single chain, the samples themselves, with a warning."""
-        nb_chains = self.model.nb_chains
+        nb_chains = self.sampler.samples[0].eta_samples.shape[0]
         if nb_chains > 1:
             return scores.reshape(-1, nb_chains, *scores.shape[1:]).mean(dim=0)
         warnings.warn(
