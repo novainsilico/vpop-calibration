@@ -307,7 +307,7 @@ class ModelDiagnostics:
         nb_samples: int = 100,
         vpc_nb_bins=10,
         vpc_quantiles=[0.05, 0.5, 0.95],
-        vpc_precision=0.95,
+        vpc_precision=0.90,
     ):
         """
         A convenient helper to compute all population diagnostics: PWRES, NPDE and VPC
@@ -497,7 +497,7 @@ class ModelDiagnostics:
         nb_samples: int = 100,
         nb_bins: int = 10,
         quantiles: list[float] = [0.05, 0.5, 0.95],
-        precision: float = 0.95,
+        precision: float = 0.90,
     ) -> None:
         """Population VPC: random effects are drawn from N(0, Omega) for each patient."""
         simulated_tensor = self.get_population_predictions(nb_samples)
