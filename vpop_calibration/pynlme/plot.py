@@ -1037,6 +1037,7 @@ class PlottingUtility:
             figsize=(facet_width * nb_columns, facet_height * nb_rows),
             squeeze=False,
         )
+        grey = dict(color="grey", alpha=0.35, linewidth=0)
         for ax, name in zip(axes.flat, names):
             data = log_likelihood_variations[
                 log_likelihood_variations["parameter"] == name
@@ -1059,6 +1060,13 @@ class PlottingUtility:
                 label="Tangent from the score (slope = score)",
             )
             ax.set_ylim(y_limits)
+            ax.margins(x=0.15)
+            left, right = ax.get_xlim()
+            lowest_valid = max(left, data["lowest_valid_value"].iloc[0])
+            highest_valid = min(right, data["highest_valid_value"].iloc[0])
+            ax.axvspan(left, lowest_valid, label="Outside the valid domain", **grey)
+            ax.axvspan(highest_valid, right, **grey)
+            ax.set_xlim(left, right)
             ax.xaxis.set_major_locator(MaxNLocator(nbins=3))
             ax.yaxis.set_major_locator(MaxNLocator(nbins=4))
             ax.set_title(name)

@@ -38,9 +38,7 @@ def state_value(state: NlmeModelState, field: str, position: tuple) -> float:
 def state_parameters(model: StatisticalModel) -> dict[str, tuple[str, tuple, float]]:
     """Scalar parameters of the current model state, on the scale SAEM works on
     (beta, lower triangle of Omega, transformed MI, survival coefficients, residual
-    variances): name -> (field of NlmeModelState, position in the field, scale).
-    scale is the size of a typical move: 1 on a log / logit scale,
-    max(|value|, 0.1) otherwise."""
+    variances): name -> (field of NlmeModelState, position in the field, scale)."""
     state = model.current_params
     residual_var = state.res_var
     entries = []
@@ -73,10 +71,14 @@ def state_parameters(model: StatisticalModel) -> dict[str, tuple[str, tuple, flo
 
     parameters = {}
     for name, field, position, transformed in entries:
-        # 0.1 in case the variable is estimated to 0, manually tuned on score_diagnostics notebook
-        scale = (
-            1.0 if transformed else max(abs(state_value(state, field, position)), 0.1)
-        )
+        if transformed:
+            scale = 1.0
+        elif field == "omega":
+            row, col = position
+            scale = torch.sqrt(state.omega[row, row] * state.omega[col, col]).item()
+        else:
+            # 0.1 in case the variable is estimated to 0, manually tuned on score_diagnostics notebook
+            scale = max(abs(state_value(state, field, position)), 0.1)
         parameters[name] = (field, position, scale)
     return parameters
 
@@ -604,8 +606,8 @@ class ModelDiagnostics:
         self, nb_points: int = 11, relative_width: float = 0.2
     ) -> None:
         """Each parameter of the model state (the scale SAEM works on) is moved on a
-        window of +- relative_width * scale, the others being fixed, with scale = 1
-        on a log / logit scale and max(|value|, 0.1) otherwise. At each point, the
+        window of +- relative_width * scale, the others being fixed, with scale as
+        defined in state_parameters. At each point, the
         complete log-likelihood is averaged over the conditional samples (phi_i fixed)
         and summed over patients: sum_i mean_m log p(y_i, phi_i^(m); theta)
         """
@@ -629,12 +631,26 @@ class ModelDiagnostics:
             )
 
         estimates = self.model.current_params
+        precision = torch.linalg.inv(estimates.omega)
         log_likelihood_at_estimates = mean_complete_log_likelihood(estimates)
         rows = []
         for name, (field, position, scale) in state_parameters(self.model).items():
             estimate = state_value(estimates, field, position)
+            lowest_shift, highest_shift = -np.inf, np.inf
+            if field.endswith("variance"):
+                lowest_shift = -estimate
+            elif field == "omega":
+                row, col = position
+                reach = torch.sqrt(precision[row, row] * precision[col, col]).item()
+                if row == col:
+                    lowest_shift = -1 / reach
+                else:
+                    lowest_shift = -1 / (reach + precision[row, col].item())
+                    highest_shift = 1 / (reach - precision[row, col].item())
+            width_below = min(relative_width * scale, -0.9 * lowest_shift)
+            width_above = min(relative_width * scale, 0.9 * highest_shift)
             for offset in np.linspace(-1.0, 1.0, nb_points):
-                shift = offset * relative_width * scale
+                shift = offset * (width_below if offset < 0 else width_above)
                 state = shifted_state(estimates, field, position, shift)
                 if state is None:  # Omega not positive definite or variance <= 0
                     continue
@@ -645,6 +661,8 @@ class ModelDiagnostics:
                         "complete_log_likelihood": mean_complete_log_likelihood(state),
                         "estimate": estimate,
                         "log_likelihood_at_estimates": log_likelihood_at_estimates,
+                        "lowest_valid_value": estimate + lowest_shift,
+                        "highest_valid_value": estimate + highest_shift,
                     }
                 )
         self.log_likelihood_around_estimates = pd.DataFrame(rows)
@@ -728,7 +746,7 @@ class ModelDiagnostics:
         )
 
     def compute_mean_hessians(
-        self, relative_step: float = 1e-4
+        self, relative_step: float = 1e-3
     ) -> tuple[torch.Tensor, list[str]]:
         """Hessian of log p(y_i, phi_i; theta) at the estimates, by second-order
         finite differences, per (patient i, parameter k, parameter l), on the internal scale.
@@ -789,7 +807,9 @@ class ModelDiagnostics:
                 ) / (4 * steps[k] * steps[j])
         return hessians, names
 
-    def compute_fisher_information_matrix(self, relative_step: float = 1e-4) -> None:
+    def compute_fisher_information_matrix(
+        self, score_relative_step: float = 1e-3, hessian_relative_step: float = 1e-3
+    ) -> None:
         """Observed Fisher information by Louis' formula, on the internal scale:
         I = - sum_i (mean_m H_i(m) + cov_m(g_i(m))), standard errors se_k = sqrt((I^-1)_kk).
         """
@@ -798,8 +818,8 @@ class ModelDiagnostics:
                 "The conditional distribution has not yet been sampled from. Use `sample_conditional_distribution` first."
             )
 
-        scores, names = self.compute_score_samples(relative_step)
-        mean_hessians, _ = self.compute_mean_hessians(relative_step)
+        scores, names = self.compute_score_samples(score_relative_step)
+        mean_hessians, _ = self.compute_mean_hessians(hessian_relative_step)
 
         mean_scores = scores.mean(dim=0)
         centered_scores = scores - mean_scores
@@ -816,10 +836,22 @@ class ModelDiagnostics:
         self.fisher_information_matrix = pd.DataFrame(
             information.cpu().numpy(), index=names, columns=names
         )
-        scales = torch.sqrt(torch.diagonal(information).abs()).clamp_min(1e-300)
+        diagonal = torch.diagonal(information)
+        without_information = [
+            names[k] for k in torch.nonzero(diagonal == 0).flatten().tolist()
+        ]
+        if without_information:
+            raise ValueError(
+                f"The Fisher information matrix has a zero diagonal for {', '.join(without_information)}: the data carry no information on these parameters, so the standard errors are not available."
+            )
+        scales = torch.sqrt(diagonal.abs())
         eigenvalues, eigenvectors = torch.linalg.eigh(
             information / (scales[:, None] * scales[None, :])
         )
+        if torch.isnan(eigenvalues).any() and not smoke_test:
+            raise ValueError(
+                "The eigenvalues of the Fisher information matrix could not be computed, so the standard errors are not available."
+            )
         if eigenvalues.min() <= 0 and not smoke_test:
             weights = (eigenvectors[:, eigenvalues <= 0] ** 2).sum(dim=1)
             most_involved = [
@@ -900,39 +932,49 @@ class ModelDiagnostics:
         row, col = divmod(int(torch.argmax(correlations)), omega.shape[0])
         largest_correlation = correlations[row, col].item()
 
-        # Case 1: the Fisher information matrix is positive definite, so the distance to the maximum is known
+        too_far, imprecise = [], []
         if self.standard_errors is not None:
             distance = self.standard_errors["distance_to_maximum"]
             uncertainty = 1.96 * self.standard_errors["distance_to_maximum_sd"]
             too_far = list(distance.index[~(distance.abs() <= max_distance)])
-            if too_far:
-                self.estimation_verdict = (
-                    "not_converged",
-                    f"SAEM has not converged: {', '.join(too_far)} are more than {max_distance:g} standard error away from the maximum likelihood, so the standard errors are not reliable. {advice}",
-                )
-                return
-            message = f"The estimates are reliable: they are within {max_distance:g} standard error of the maximum likelihood, and the likelihood has the shape of a bell around them. The standard errors can be used."
-            imprecise = list(distance.index[~(uncertainty <= max_distance)])
-            if imprecise:
-                message += f" The distance to the maximum likelihood is known too imprecisely for {', '.join(imprecise)}: draw more conditional samples to confirm."
-            self.estimation_verdict = ("reliable", message)
-        # Case 2: no positive definite matrix and a score far from zero
-        elif far_from_zero:
-            self.estimation_verdict = (
-                "not_converged",
-                f"SAEM has not converged: the slope of the log-likelihood is not zero for {', '.join(far_from_zero)}, so the standard errors are not available. {advice}",
+            imprecise = list(
+                distance.index[~(distance.abs() + uncertainty <= max_distance)]
             )
-        # Case 3: score close to zero, but Omega cannot be inverted (or the matrix could not be computed at all)
-        elif (
-            largest_correlation >= max_correlation
-            or self.fisher_information_matrix is None
+
+        # Case 1: estimates at the maximum, distance precisely known
+        if self.standard_errors is not None and not too_far and not imprecise:
+            self.estimation_verdict = (
+                "reliable",
+                f"The estimates are reliable: they are within {max_distance:g} standard error of the maximum likelihood, and the likelihood has the shape of a bell around them. The standard errors can be used.",
+            )
+        # Case 2: Omega close to singular
+        elif largest_correlation >= max_correlation or (
+            self.fisher_information_matrix is None and not far_from_zero
         ):
             names = self.model.random_effect_names
             self.estimation_verdict = (
                 "model_too_rich",
                 f"The model has too many parameters for the data: the correlation between the random effects of {names[row]} and {names[col]} is estimated at {largest_correlation:.2f}, so Omega is close to a matrix that cannot be inverted and the standard errors are not available. Remove a random effect or use more patients.",
             )
-        # Case 4: score close to zero and Omega good looking, but the matrix is still not positive definite
+        # Case 3: an estimate too far from the maximum
+        elif too_far:
+            self.estimation_verdict = (
+                "not_converged",
+                f"SAEM has not converged: {', '.join(too_far)} are more than {max_distance:g} standard error away from the maximum likelihood, so the standard errors are not reliable. {advice}",
+            )
+        # Case 4: distance to the maximum too imprecise
+        elif imprecise:
+            self.estimation_verdict = (
+                "not_conclusive",
+                f"No conclusion: the estimates are computed within {max_distance:g} standard error of the maximum likelihood, but this distance is known too imprecisely for {', '.join(imprecise)}. Draw more conditional samples.",
+            )
+        # Case 5: score far from zero
+        elif far_from_zero:
+            self.estimation_verdict = (
+                "not_converged",
+                f"SAEM has not converged: the slope of the log-likelihood is not zero for {', '.join(far_from_zero)}, so the standard errors are not available. {advice}",
+            )
+        # Case 6: score close to zero, matrix not positive definite
         else:
             self.estimation_verdict = (
                 "not_conclusive",
