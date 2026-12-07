@@ -102,8 +102,6 @@ output:
       fixed_effects_nb_iter: 1
       fixed_effects_grad_scale: 0.001
       fixed_effects_lr: 0.01
-      convergence_threshold: 0.0001
-      patience: 5
       mode: notebook
       live_plot: false
       plot_frames: 20
@@ -121,7 +119,6 @@ output:
       nb_iter_smoothing: 2
       init_step_adaptation: 0.5
       learning_rate_power: 0.8
-      patience: 5
       iteration: 5
     history:
       iteration:
@@ -196,7 +193,6 @@ output:
         2: 59.507104649889655
         3: 58.95422299704285
         4: 58.599645771226676
-    consecutive_converged_iters: 0
     mh_state:
       etas:
       - - - 4.440892098500626e-16

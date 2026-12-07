@@ -1,49 +1,7 @@
-from vpop_calibration.saem.estimates import PopEstimates, check_convergence, IterSummary
+from vpop_calibration.saem.estimates import PopEstimates, IterSummary
 from vpop_calibration.pynlme.residuals import ResidualErrorEstimates
 
 import torch
-
-
-def test_check_convergence():
-    tensor_1 = torch.tensor([0, 0])
-    tensor_2 = torch.tensor([0, 0.2])
-    residual_variance = ResidualErrorEstimates(
-        additive_variance=torch.tensor([1.0, 0.0]),
-        proportional_variance=torch.tensor([0.0, 1.0]),
-        additive_output=torch.tensor([True, False]),
-        proportional_output=torch.tensor([False, True]),
-    )
-
-    prev_estimates = PopEstimates(
-        beta=tensor_1,
-        omega=tensor_1,
-        ebe=tensor_1,
-        residual_variance=residual_variance,
-        complete_likelihood=tensor_1,
-        model_intrinsic=tensor_1,
-        fixed_effects_loss=tensor_1,
-        surv_coeffs=tensor_1,
-    )
-    current_estimates = PopEstimates(
-        beta=tensor_1,
-        omega=tensor_1,
-        ebe=tensor_2,
-        residual_variance=residual_variance,
-        complete_likelihood=tensor_1,
-        model_intrinsic=tensor_2,
-        fixed_effects_loss=tensor_1,
-        surv_coeffs=tensor_1,
-    )
-
-    assert check_convergence(
-        prev_est=prev_estimates, current_est=prev_estimates, threshold=0.01
-    )
-    assert check_convergence(
-        prev_est=prev_estimates, current_est=current_estimates, threshold=1.0
-    )
-    assert not check_convergence(
-        prev_est=prev_estimates, current_est=current_estimates, threshold=0.1
-    )
 
 
 def test_iter_summary():

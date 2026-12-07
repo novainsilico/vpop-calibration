@@ -30,10 +30,6 @@ class SaemConfigDict(NamedTuple):
     # schedule each iteration.
     fixed_effects_lr: float = 1e-2
 
-    # Convergence parameters
-    convergence_threshold: float = 1e-4
-    patience: int = 5
-
     # Output mode selector
     mode: Literal["debug", "cli", "notebook"] = "notebook"
 

@@ -7,7 +7,7 @@ import pandas as pd
 from collections import defaultdict
 from vpop_calibration.pynlme.model import StatisticalModel
 from vpop_calibration.saem.scheduler import SaemScheduler
-from vpop_calibration.saem.estimates import PopEstimates, IterSummary, check_convergence
+from vpop_calibration.saem.estimates import PopEstimates, IterSummary
 from vpop_calibration.saem.config import SaemConfigDict
 from vpop_calibration.metropolis_hastings import (
     MetropolisHastingsState,
@@ -54,14 +54,12 @@ class PySaem:
                 logging=False,
             )
 
-        self.consecutive_converged_iters = 0
         self.scheduler = SaemScheduler(
             nb_iter_burnin=self.config.nb_iter_burnin,
             nb_iter_learning=self.config.nb_iter_learning,
             nb_iter_smoothing=self.config.nb_iter_smoothing,
             init_step_adaptation=config.init_step_adaptation,
             learning_rate_power=config.learning_rate_power,
-            patience=config.patience,
         )
         self.history = pd.DataFrame()
 
@@ -109,7 +107,6 @@ class PySaem:
             "config": self.config.get_state_dict(),
             "scheduler": self.scheduler.get_state_dict(),
             "history": self.history.to_dict(),
-            "consecutive_converged_iters": self.consecutive_converged_iters,
         }
         if hasattr(self, "mh_state"):
             state_dict.update(
@@ -136,7 +133,6 @@ class PySaem:
             state_dict=state_dict["scheduler"]
         )
         instance.history = pd.DataFrame.from_dict(state_dict["history"])
-        instance.consecutive_converged_iters = state_dict["consecutive_converged_iters"]
 
         if state_dict["has_run"]:
             instance.mh_state = MetropolisHastingsState.from_state_dict(
@@ -359,7 +355,6 @@ class PySaem:
         # Update the MH state (etas, log_prob, predictions, complete_likelihood)
         if self.scheduler.phase != "burnin":
             self.mh_state = refresh_mh_state(self.model, self.mh_state)
-        # Update population estimates and check for early convergence
         new_estimates = PopEstimates(
             beta=self.model.population_betas,
             omega=self.model.omega_pop,
@@ -370,7 +365,7 @@ class PySaem:
             complete_likelihood=self.mh_state.complete_likelihood,
             fixed_effects_loss=fixed_effects_loss,
         )
-        self.update_pop_estimates_convergence_check(new_estimates=new_estimates)
+        self.pop_estimates = new_estimates
         # Assemble the iteration summary
         summary = IterSummary.from_pop_estimates(
             iteration=self.scheduler.iteration,
@@ -432,29 +427,6 @@ class PySaem:
             )
 
         return fixed_effects_loss_function
-
-    def update_pop_estimates_convergence_check(
-        self, new_estimates: PopEstimates
-    ) -> None:
-        """Update the optimizer state with new population estimates, also updating the number of converged iterations."""
-
-        if not hasattr(self, "pop_estimates"):
-            # This is the first iteration
-            self.pop_estimates = new_estimates
-            converged = False
-        else:
-            self.previous_estimates = self.pop_estimates
-            self.pop_estimates = new_estimates
-            converged = check_convergence(
-                prev_est=self.previous_estimates,
-                current_est=self.pop_estimates,
-                threshold=self.config.convergence_threshold,
-            )
-
-        if converged:
-            self.consecutive_converged_iters += 1
-        else:
-            self.consecutive_converged_iters = 0
 
     def plot_history(self, history_data=None):
         data = history_data if history_data is not None else self.history
