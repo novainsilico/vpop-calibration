@@ -10,7 +10,6 @@ class SaemScheduler:
         nb_iter_smoothing: int,
         init_step_adaptation: float,
         learning_rate_power: float,
-        patience: int,
     ):
         """Scheduler class for SAEM iterations and variable tuning parameters (learning rates)."""
         self.nb_iter_burnin = nb_iter_burnin
@@ -19,7 +18,6 @@ class SaemScheduler:
 
         self.init_step_adaptation = init_step_adaptation
         self.learning_rate_power = learning_rate_power
-        self.patience = patience
 
         self.iteration = 0
 
@@ -76,7 +74,6 @@ class SaemScheduler:
             "nb_iter_smoothing": self.nb_iter_smoothing,
             "init_step_adaptation": self.init_step_adaptation,
             "learning_rate_power": self.learning_rate_power,
-            "patience": self.patience,
             "iteration": self.iteration,
         }
 
@@ -88,7 +85,6 @@ class SaemScheduler:
             nb_iter_smoothing=state_dict["nb_iter_smoothing"],
             init_step_adaptation=state_dict["init_step_adaptation"],
             learning_rate_power=state_dict["learning_rate_power"],
-            patience=state_dict["patience"],
         )
         instance.iteration = state_dict["iteration"]
         return instance

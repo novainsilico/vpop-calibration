@@ -57,35 +57,6 @@ class PopEstimates(NamedTuple):
         return True
 
 
-def check_convergence(
-    prev_est: PopEstimates, current_est: PopEstimates, threshold: float
-):
-    """Checks for convergence based on the relative change in parameters."""
-    variables_to_check = ["beta", "omega", "ebe", "model_intrinsic", "surv_coeffs"]
-    compared_pairs = [
-        (current_est._asdict()[name], prev_est._asdict()[name])
-        for name in variables_to_check
-    ]
-    # The residual error model keeps its two variances in separate tensors
-    compared_pairs += [
-        (
-            current_est.residual_variance.additive_variance,
-            prev_est.residual_variance.additive_variance,
-        ),
-        (
-            current_est.residual_variance.proportional_variance,
-            prev_est.residual_variance.proportional_variance,
-        ),
-    ]
-    for current_val, prev_val in compared_pairs:
-        abs_diff = torch.abs(current_val - prev_val)
-        abs_sum = torch.abs(current_val) + torch.abs(prev_val) + 1e-9
-        relative_change = abs_diff / abs_sum
-        if torch.any(relative_change > threshold):
-            return False
-    return True
-
-
 class IterSummary(NamedTuple):
     iteration: int
     mu: dict[str, float]
