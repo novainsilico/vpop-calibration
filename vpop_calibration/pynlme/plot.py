@@ -859,6 +859,61 @@ class PlottingUtility:
             plt.show()
         plt.close(fig)
 
+    def predicted_vs_observed_survival(
+        self,
+        facet_width: int = 8,
+        facet_height: int = 6,
+        time_unit: str | None = None,
+    ):
+        """Plot the Kaplan-Meier curve of the data against the median of the predicted survival."""
+        pred_df = self.model_diag.predicted_survival
+        if pred_df is None:
+            self.model_diag.compute_predicted_survival()
+            pred_df = self.model_diag.predicted_survival
+        assert pred_df is not None
+
+        full_obs = self.model_diag.model.data.full_obs
+        assert full_obs.survival_outputs is not None
+        obs_df = full_obs.to_pandas()
+        events_df = obs_df[
+            obs_df["output_name"] == full_obs.survival_outputs.log_hazard
+        ]
+        km_times, km_survival = kaplan_meier(
+            events_df["time"].to_numpy(dtype=float),
+            events_df["value"].to_numpy(dtype=bool),
+        )
+
+        xlabel, time_scale = time_scale_and_label(time_unit)
+        times = pred_df["time"].to_numpy(dtype=float) / time_scale
+
+        fig, ax = plt.subplots(figsize=(facet_width, facet_height))
+        ax.set_facecolor("#fdfdfd")
+        ax.grid(True, linestyle="--", alpha=0.3)
+        ax.step(
+            km_times / time_scale,
+            km_survival,
+            where="post",
+            color="#033a0d",
+            linewidth=1.5,
+            label="Kaplan-Meier",
+        )
+        ax.plot(
+            times,
+            pred_df["median"],
+            color="#D389C9",
+            linewidth=1.5,
+            linestyle="--",
+            label="Predicted median",
+        )
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel("Survival probability")
+        ax.set_ylim(0, 1.02)
+        ax.legend(loc="upper right", fontsize=8)
+        if not smoke_test:
+            plt.tight_layout()
+            plt.show()
+        plt.close(fig)
+
     def conditional_codistributions(
         self,
         figsize: list[float] = [10, 10],
@@ -1183,3 +1238,20 @@ class PlottingUtility:
         ax.set_title("Distance to the maximum likelihood")
         ax.grid(True, axis="x", linestyle="--", alpha=0.3)
         show(fig)
+
+
+def kaplan_meier(
+    durations: np.ndarray, event_observed: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute the Kaplan-Meier estimate of the survival curve."""
+    event_times = np.unique(durations[event_observed])
+    at_risk = (durations[None, :] >= event_times[:, None]).sum(axis=1)
+    nb_events = (
+        (durations[None, :] == event_times[:, None]) & event_observed[None, :]
+    ).sum(axis=1)
+    survival = np.cumprod(1 - nb_events / at_risk)
+    times = np.concatenate([[0.0], event_times, [durations.max()]])
+    survival = np.concatenate(
+        [[1.0], survival, survival[-1:] if len(survival) else [1.0]]
+    )
+    return times, survival

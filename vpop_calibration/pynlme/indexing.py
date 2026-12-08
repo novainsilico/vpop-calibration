@@ -152,3 +152,24 @@ class ObservationsDataSet(BaseModel):
             df_long["predicted_value"] = prediction.reshape(-1).detach().cpu().numpy()
 
         return df_long
+
+
+def generate_survival_time_grid(dataset: ObservationsDataSet) -> DataIndex:
+    if dataset.survival_outputs is None:
+        raise ValueError(
+            "Cannot generate a survival time grid: the dataset has no survival outputs."
+        )
+    patient_arms = dataset.to_pandas()[["id", "protocol_arm"]].drop_duplicates("id")
+    grid_df = patient_arms.merge(
+        pd.DataFrame({"time": dataset.obs_index.time.ref_values}), how="cross"
+    )
+    grid_df["output_name"] = dataset.survival_outputs.cumulative_hazard
+    grid_df["value"] = 0.0
+    grid_df = ObsDataSchema.validate(grid_df.sort_values(["id", "time"]))
+    return DataIndex.from_dataframe(grid_df).remap_observation_index(
+        new_patient_ids=dataset.obs_index.id.ref_values,
+        new_output_names=dataset.obs_index.output_name.ref_values,
+        new_protocol_arms=dataset.obs_index.protocol_arm.ref_values,
+        new_tasks=dataset.obs_index.task.ref_values,
+        new_times=dataset.obs_index.time.ref_values,
+    )

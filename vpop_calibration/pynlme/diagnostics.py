@@ -18,6 +18,7 @@ from vpop_calibration.pynlme.conditional_distribution import (
     ConditionalDistributionSampler,
 )
 from vpop_calibration.pynlme.importance_sampling import ImportanceSampler
+from vpop_calibration.pynlme.indexing import generate_survival_time_grid
 
 ResidualType = Literal["pwres", "iwres", "npde"]
 
@@ -147,6 +148,7 @@ class ModelDiagnostics:
         )
         self.shrinkage: torch.Tensor | None = None
         self.vpc: pd.DataFrame | None = None
+        self.predicted_survival: pd.DataFrame | None = None
         self.cached_population_predictions: torch.Tensor | None = None
         self.log_likelihood_around_estimates: pd.DataFrame | None = None
         self.normalized_scores: pd.DataFrame | None = None
@@ -587,6 +589,30 @@ class ModelDiagnostics:
 
         vpc_df = pd.concat(all_vpc_records, ignore_index=True)
         self.vpc = vpc_df
+
+    def compute_predicted_survival(self) -> None:
+        """Compute the median, over conditional samples, of the predicted survival of the population over time."""
+        if self.model.data.full_obs.survival_outputs is None:
+            raise ValueError("The model has no survival outputs.")
+        if not hasattr(self.sampler, "samples"):
+            raise ValueError(
+                "The conditional distribution has not yet been sampled from. Use `sample_conditional_distribution` first."
+            )
+        time_grid = generate_survival_time_grid(self.model.data.full_obs)
+        samples = self.sampler.total_samples
+        thetas = self.model.convert_physical_to_thetas_all_patients(
+            samples.physical_params_samples
+        )
+        inputs = self.model.convert_thetas_to_model_parameters_all_patients(thetas)
+        cumulative_hazard, _ = self.model._predict(inputs=inputs, pred_index=time_grid)
+        times = time_grid.time.ref_values
+        survival = torch.exp(
+            -cumulative_hazard.view(-1, self.model.nb_patients, len(times))
+        )
+        population_survival = survival.mean(dim=1).detach().cpu().numpy()
+        self.predicted_survival = pd.DataFrame(
+            {"time": times, "median": np.median(population_survival, axis=0)}
+        )
 
     def compute_log_likelihood_importance_sampling(
         self, nb_proposal_samples: int = 100
