@@ -1,3 +1,4 @@
+import warnings
 import torch
 from typing import NamedTuple, Any
 import numpy as np
@@ -273,10 +274,27 @@ class StatisticalModel:
                 )
                 covariates_dict = individual_covariates.to_dict()
                 self.design_matrices[ind_id] = self.init_design_matrix(covariates_dict)
+            self.warn_about_uncentred_covariates()
         # Assemble the full design matrix
         self.full_design_matrix = torch.stack(
             [self.design_matrices[p] for p in self.patients]
         ).to(device)
+
+    def warn_about_uncentred_covariates(self) -> None:
+        patients = self.data.patients_df.drop_duplicates(subset="id")
+        for param in self.random_effect_names:
+            covariate_effects = self.input_params.random_effect_parameters[
+                param
+            ].covariate_effects
+            for covariate, effect in (covariate_effects or {}).items():
+                values = patients[covariate].astype(float)
+                if values.nunique() == 2:  # e.g. "gender"
+                    continue
+                mean, standard_deviation = values.mean(), values.std(ddof=0)
+                if abs(mean) > 2 * standard_deviation:
+                    warnings.warn(
+                        f"The covariate {covariate} is not centred (mean {mean:.2f}, standard deviation {standard_deviation:.2f}): the typical value of {param} and its coefficient {effect.coef_name} will be hard to separate. Subtract a reference value, for example its mean."
+                    )
 
     def update_omega(self, omega: torch.Tensor) -> None:
         """Update the covariance matrix of the NLME model and the distribution of random effects."""
