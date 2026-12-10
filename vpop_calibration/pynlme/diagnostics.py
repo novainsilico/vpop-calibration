@@ -38,15 +38,15 @@ def state_value(state: NlmeModelState, field: str, position: tuple) -> float:
 def state_parameters(model: StatisticalModel) -> dict[str, tuple[str, tuple, float]]:
     """Scalar parameters of the current model state, on the scale SAEM works on
     (beta, lower triangle of Omega, transformed MI, survival coefficients, residual
-    variances): name -> (field of NlmeModelState, position in the field, scale).
-    scale is the size of a typical move: 1 on a log / logit scale,
-    max(|value|, 0.1) otherwise."""
+    variances): name -> (field of NlmeModelState, position in the field, scale)."""
     state = model.current_params
     residual_var = state.res_var
     entries = []
     for k, name in enumerate(model.beta_names):
         if name in model.random_effect_names:
-            transform = model.input_params.random_effect_parameters[name].constraint.transform
+            transform = model.input_params.random_effect_parameters[
+                name
+            ].constraint.transform
             entries.append((f"{transform}_{name}", "beta", (k,), True))
         else:
             entries.append((name, "beta", (k,), False))
@@ -71,10 +71,14 @@ def state_parameters(model: StatisticalModel) -> dict[str, tuple[str, tuple, flo
 
     parameters = {}
     for name, field, position, transformed in entries:
-        # 0.1 in case the variable is estimated to 0, manually tuned on score_diagnostics notebook
-        scale = (
-            1.0 if transformed else max(abs(state_value(state, field, position)), 0.1)
-        )
+        if transformed:
+            scale = 1.0
+        elif field == "omega":
+            row, col = position
+            scale = torch.sqrt(state.omega[row, row] * state.omega[col, col]).item()
+        else:
+            # 0.1 in case the variable is estimated to 0, manually tuned on score_diagnostics notebook
+            scale = max(abs(state_value(state, field, position)), 0.1)
         parameters[name] = (field, position, scale)
     return parameters
 
@@ -146,6 +150,8 @@ class ModelDiagnostics:
         self.cached_population_predictions: torch.Tensor | None = None
         self.log_likelihood_around_estimates: pd.DataFrame | None = None
         self.normalized_scores: pd.DataFrame | None = None
+        self.fisher_information_matrix: pd.DataFrame | None = None
+        self.standard_errors: pd.DataFrame | None = None
 
     def get_state_dict(self) -> dict[str, Any]:
         state_dict = {
@@ -178,6 +184,8 @@ class ModelDiagnostics:
         )
         self.log_likelihood_around_estimates = None
         self.normalized_scores = None
+        self.fisher_information_matrix = None
+        self.standard_errors = None
 
     def compute_iwres(self) -> None:
         """Compute Individual Weighted Residuals (IWRES), following the formula :
@@ -596,8 +604,8 @@ class ModelDiagnostics:
         self, nb_points: int = 11, relative_width: float = 0.2
     ) -> None:
         """Each parameter of the model state (the scale SAEM works on) is moved on a
-        window of +- relative_width * scale, the others being fixed, with scale = 1
-        on a log / logit scale and max(|value|, 0.1) otherwise. At each point, the
+        window of +- relative_width * scale, the others being fixed, with scale as
+        defined in state_parameters. At each point, the
         complete log-likelihood is averaged over the conditional samples (phi_i fixed)
         and summed over patients: sum_i mean_m log p(y_i, phi_i^(m); theta)
         """
@@ -621,12 +629,26 @@ class ModelDiagnostics:
             )
 
         estimates = self.model.current_params
+        precision = torch.linalg.inv(estimates.omega)
         log_likelihood_at_estimates = mean_complete_log_likelihood(estimates)
         rows = []
         for name, (field, position, scale) in state_parameters(self.model).items():
             estimate = state_value(estimates, field, position)
+            lowest_shift, highest_shift = -np.inf, np.inf
+            if field.endswith("variance"):
+                lowest_shift = -estimate
+            elif field == "omega":
+                row, col = position
+                reach = torch.sqrt(precision[row, row] * precision[col, col]).item()
+                if row == col:
+                    lowest_shift = -1 / reach
+                else:
+                    lowest_shift = -1 / (reach + precision[row, col].item())
+                    highest_shift = 1 / (reach - precision[row, col].item())
+            width_below = min(relative_width * scale, -0.9 * lowest_shift)
+            width_above = min(relative_width * scale, 0.9 * highest_shift)
             for offset in np.linspace(-1.0, 1.0, nb_points):
-                shift = offset * relative_width * scale
+                shift = offset * (width_below if offset < 0 else width_above)
                 state = shifted_state(estimates, field, position, shift)
                 if state is None:  # Omega not positive definite or variance <= 0
                     continue
@@ -637,6 +659,8 @@ class ModelDiagnostics:
                         "complete_log_likelihood": mean_complete_log_likelihood(state),
                         "estimate": estimate,
                         "log_likelihood_at_estimates": log_likelihood_at_estimates,
+                        "lowest_valid_value": estimate + lowest_shift,
+                        "highest_valid_value": estimate + highest_shift,
                     }
                 )
         self.log_likelihood_around_estimates = pd.DataFrame(rows)
@@ -679,6 +703,21 @@ class ModelDiagnostics:
             scores.append((log_likelihoods[0] - log_likelihoods[1]) / (2 * step))
         return torch.stack(scores, dim=-1), list(parameters)
 
+    def independent_score_samples(self, scores: torch.Tensor) -> torch.Tensor:
+        """Mean score per MCMC chain: the chains are independent, the samples of one chain
+        are not. With a single chain, the samples themselves, with a warning."""
+        nb_chains = self.sampler.samples[0].eta_samples.shape[0]
+        if nb_chains > 1:
+            return scores.reshape(-1, nb_chains, *scores.shape[1:]).mean(dim=0)
+        warnings.warn(
+            "Only one MCMC chain: the conditional samples are correlated, so the noise of the score is underestimated and the normalized score is overestimated. Increase nb_chains."
+        )
+        if scores.shape[0] < 2:
+            raise ValueError(
+                "At least 2 conditional samples per patient are needed to compute the score."
+            )
+        return scores
+
     def compute_normalized_scores(self, relative_step: float = 1e-3) -> None:
         """sum_i mean_m g_ik(m) normalized by its noise, estimated from the spread between MCMC chains:
         z_k = sum_i mean_c gbar_ick / sqrt(sum_i var_c(gbar_ick) / C), where gbar_ick is the mean
@@ -689,20 +728,7 @@ class ModelDiagnostics:
                 "The conditional distribution has not yet been sampled from. Use `sample_conditional_distribution` first."
             )
         scores, names = self.compute_score_samples(relative_step)
-        nb_chains = self.sampler.samples[0].eta_samples.shape[0]
-        if nb_chains > 1:
-            independent_scores = scores.reshape(-1, nb_chains, *scores.shape[1:]).mean(
-                dim=0
-            )
-        else:
-            warnings.warn(
-                "Only one MCMC chain: the conditional samples are correlated, so the noise of the score is underestimated and the normalized score is overestimated. Increase nb_chains."
-            )
-            if scores.shape[0] < 2:
-                raise ValueError(
-                    "At least 2 conditional samples per patient are needed to compute the score."
-                )
-            independent_scores = scores
+        independent_scores = self.independent_score_samples(scores)
 
         total_score = independent_scores.mean(dim=0).sum(dim=0)  # g_k
         score_sd = torch.sqrt(
@@ -713,6 +739,162 @@ class ModelDiagnostics:
             {
                 "total_score": total_score.cpu().numpy(),
                 "z_score": (total_score / score_sd).cpu().numpy(),
+            },
+            index=names,
+        )
+
+    def compute_mean_hessians(
+        self, relative_step: float = 1e-3
+    ) -> tuple[torch.Tensor, list[str]]:
+        """Hessian of log p(y_i, phi_i; theta) at the estimates, by second-order
+        finite differences, per (patient i, parameter k, parameter l), on the internal scale.
+        """
+        samples = self.sampler.total_samples
+        gaussian_params = self.model.convert_etas_to_gaussian_all_patients(
+            samples.eta_samples
+        )
+        parameters = state_parameters(self.model)
+        names = list(parameters)
+        steps = [relative_step * scale for _, _, scale in parameters.values()]
+
+        def mean_complete_log_likelihood_at(shifts: dict[int, float]) -> torch.Tensor:
+            state = self.model.current_params
+            for k, sign in shifts.items():
+                field, position, _ = parameters[names[k]]
+                state = shifted_state(state, field, position, sign * steps[k])
+                if (
+                    state is None
+                ):  # Omega not positive definite or variance <= 0 : then we define a NaN state
+                    return torch.full(
+                        (self.model.nb_patients,),
+                        torch.nan,
+                        device=device,
+                        dtype=default_dtype,
+                    )
+            return complete_log_likelihood(
+                self.model, state, gaussian_params, samples.predictions
+            ).mean(dim=0)
+
+        is_in_random_effects_term = [
+            field in ("beta", "omega") for field, _, _ in parameters.values()
+        ]
+        hessians = torch.zeros(
+            self.model.nb_patients,
+            len(names),
+            len(names),
+            device=device,
+            dtype=default_dtype,
+        )
+        at_estimates = mean_complete_log_likelihood_at({})  # without-shift reference
+        for k in range(len(names)):
+            hessians[:, k, k] = (
+                mean_complete_log_likelihood_at({k: 1})
+                - 2 * at_estimates
+                + mean_complete_log_likelihood_at({k: -1})
+            ) / steps[k] ** 2
+            for j in range(k):
+                if (
+                    is_in_random_effects_term[k] != is_in_random_effects_term[j]
+                ):  # p(y_i, phi_i) = p(phi_i)p(y_i|phi_i) and the first terms depends on (beta, omega), the second on (MI, sigma²)
+                    continue
+                hessians[:, k, j] = hessians[:, j, k] = (
+                    mean_complete_log_likelihood_at({k: 1, j: 1})
+                    - mean_complete_log_likelihood_at({k: 1, j: -1})
+                    - mean_complete_log_likelihood_at({k: -1, j: 1})
+                    + mean_complete_log_likelihood_at({k: -1, j: -1})
+                ) / (4 * steps[k] * steps[j])
+        return hessians, names
+
+    def compute_fisher_information_matrix(
+        self, score_relative_step: float = 1e-3, hessian_relative_step: float = 1e-3
+    ) -> None:
+        """Observed Fisher information by Louis' formula, on the internal scale:
+        I = - sum_i (mean_m H_i(m) + cov_m(g_i(m))), standard errors se_k = sqrt((I^-1)_kk).
+        """
+        if not hasattr(self.sampler, "samples"):
+            raise ValueError(
+                "The conditional distribution has not yet been sampled from. Use `sample_conditional_distribution` first."
+            )
+
+        scores, names = self.compute_score_samples(score_relative_step)
+        mean_hessians, _ = self.compute_mean_hessians(hessian_relative_step)
+
+        mean_scores = scores.mean(dim=0)
+        centered_scores = scores - mean_scores
+        score_covariances = (
+            centered_scores.permute(1, 2, 0)
+            @ centered_scores.permute(1, 0, 2)
+            / scores.shape[0]
+        )
+        information = -(mean_hessians + score_covariances).sum(dim=0)
+        if not torch.isfinite(information).all():
+            raise ValueError(
+                "The Fisher information could not be computed: a finite-difference step leaves the domain of the parameters (Omega not positive definite or residual variance <= 0)."
+            )
+        self.fisher_information_matrix = pd.DataFrame(
+            information.cpu().numpy(), index=names, columns=names
+        )
+        diagonal = torch.diagonal(information)
+        without_information = [
+            names[k] for k in torch.nonzero(diagonal == 0).flatten().tolist()
+        ]
+        if without_information:
+            raise ValueError(
+                f"The Fisher information matrix has a zero diagonal for {', '.join(without_information)}: the data carry no information on these parameters, so the standard errors are not available."
+            )
+        scales = torch.sqrt(diagonal.abs())
+        eigenvalues, eigenvectors = torch.linalg.eigh(
+            information / (scales[:, None] * scales[None, :])
+        )
+        if torch.isnan(eigenvalues).any() and not smoke_test:
+            raise ValueError(
+                "The eigenvalues of the Fisher information matrix could not be computed, so the standard errors are not available."
+            )
+        if eigenvalues.min() <= 0 and not smoke_test:
+            weights = (eigenvectors[:, eigenvalues <= 0] ** 2).sum(dim=1)
+            most_involved = [
+                names[k]
+                for k in torch.argsort(weights, descending=True)[:5]
+                if weights[k] >= min(0.25, weights.max())
+            ]
+            raise ValueError(
+                "The Fisher information matrix is not positive definite: the estimates are not at an interior maximum of the likelihood, so the standard errors are not available. Possible causes: SAEM has not converged, there are too few conditional samples, or a parameter cannot be estimated from the data (for example a correlation close to 1 or -1 in Omega). "
+                f"Parameters most involved in the directions of negative curvature: {', '.join(most_involved)}."
+            )
+        covariance = torch.linalg.inv(information)
+        standard_errors = torch.sqrt(torch.diagonal(covariance))
+        newton_step = covariance @ mean_scores.sum(dim=0)
+
+        independent_scores = self.independent_score_samples(scores)
+        centered_independent_scores = independent_scores - independent_scores.mean(
+            dim=0
+        )
+        nb_independent = independent_scores.shape[0]
+        total_score_covariance = (
+            centered_independent_scores.permute(1, 2, 0)
+            @ centered_independent_scores.permute(1, 0, 2)
+        ).sum(dim=0) / ((nb_independent - 1) * nb_independent)
+        newton_step_sd = torch.sqrt(
+            torch.diagonal(covariance @ total_score_covariance @ covariance)
+        )
+
+        estimates = torch.tensor(
+            [
+                state_value(self.model.current_params, field, position)
+                for field, position, _ in state_parameters(self.model).values()
+            ],
+            device=device,
+            dtype=default_dtype,
+        )
+
+        self.standard_errors = pd.DataFrame(
+            {
+                "estimate": estimates.cpu().numpy(),
+                "se": standard_errors.cpu().numpy(),
+                "distance_to_maximum": (newton_step / standard_errors).cpu().numpy(),
+                "distance_to_maximum_sd": (newton_step_sd / standard_errors)
+                .cpu()
+                .numpy(),
             },
             index=names,
         )
