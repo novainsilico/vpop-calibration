@@ -1,3 +1,4 @@
+import textwrap
 from matplotlib.offsetbox import AnchoredText
 import pandas as pd
 import numpy as np
@@ -697,7 +698,9 @@ class PlottingUtility:
             cov_vals = patients.get(cov_name)
             for j in range(len(random_effect_names)):
                 random_effect_name = random_effect_names[j]
-                random_effect = model.input_params.random_effect_parameters[random_effect_name]
+                random_effect = model.input_params.random_effect_parameters[
+                    random_effect_name
+                ]
                 ax = axes[j + i * nb_random_effects]
                 map = patients.get(random_effect_name)
                 phi_ref = betas[model.beta_names.index(random_effect_name)]
@@ -712,7 +715,9 @@ class PlottingUtility:
                 x = np.linspace(cov_vals.min(), cov_vals.max(), 100)
                 ax.plot(
                     x,
-                    inverse_transform_param(phi_ref + slope * x, random_effect.constraint),
+                    inverse_transform_param(
+                        phi_ref + slope * x, random_effect.constraint
+                    ),
                     linestyle="--",
                     color="green",
                     label="Typical value\n(other covariates at median)",
@@ -1032,6 +1037,7 @@ class PlottingUtility:
             figsize=(facet_width * nb_columns, facet_height * nb_rows),
             squeeze=False,
         )
+        grey = dict(color="grey", alpha=0.35, linewidth=0)
         for ax, name in zip(axes.flat, names):
             data = log_likelihood_variations[
                 log_likelihood_variations["parameter"] == name
@@ -1054,6 +1060,13 @@ class PlottingUtility:
                 label="Tangent from the score (slope = score)",
             )
             ax.set_ylim(y_limits)
+            ax.margins(x=0.15)
+            left, right = ax.get_xlim()
+            lowest_valid = max(left, data["lowest_valid_value"].iloc[0])
+            highest_valid = min(right, data["highest_valid_value"].iloc[0])
+            ax.axvspan(left, lowest_valid, label="Outside the valid domain", **grey)
+            ax.axvspan(highest_valid, right, **grey)
+            ax.set_xlim(left, right)
             ax.xaxis.set_major_locator(MaxNLocator(nbins=3))
             ax.yaxis.set_major_locator(MaxNLocator(nbins=4))
             ax.set_title(name)
@@ -1070,3 +1083,103 @@ class PlottingUtility:
             plt.tight_layout(rect=(0, legend_height, 1, 1))
             plt.show()
         plt.close(fig)
+
+    def fisher_information_diagnostics(
+        self,
+        row_height: float = 0.27,
+        figure_width: float = 7,
+    ) -> None:
+        if self.model_diag.normalized_scores is None:
+            self.model_diag.compute_normalized_scores()
+        error_message = None
+        if self.model_diag.standard_errors is None:
+            try:
+                self.model_diag.compute_fisher_information_matrix()
+            except ValueError as error:
+                error_message = str(error)
+        normalized_scores = self.model_diag.normalized_scores
+        information = self.model_diag.fisher_information_matrix
+        standard_errors = self.model_diag.standard_errors
+
+        names = list(normalized_scores.index)
+        positions = np.arange(len(names))
+        figure_height = max(2.5, 1.4 + row_height * len(names))
+
+        def show(fig):
+            if not smoke_test:
+                plt.tight_layout()
+                plt.show()
+            plt.close(fig)
+
+        fig, ax = plt.subplots(figsize=(figure_width, figure_height))
+        ax.axvspan(-1.96, 1.96, color="grey", alpha=0.2, linewidth=0)
+        ax.barh(positions, normalized_scores["z_score"], height=0.6)
+        ax.axvline(0, color="black", linewidth=1)
+        ax.set_yticks(positions, names)
+        ax.set_ylim(len(names) - 0.5, -0.5)
+        ax.set_xlabel(
+            "Score divided by the standard deviation of its sampling error\n(grey: ±1.96, expected at the maximum likelihood)"
+        )
+        ax.set_title("Normalized score")
+        ax.grid(True, axis="x", linestyle="--", alpha=0.3)
+        show(fig)
+
+        if information is not None:
+            scales = np.sqrt(np.abs(np.diag(information.values)))
+            scales[scales == 0] = 1.0
+            scaled_information = information.values / np.outer(scales, scales)
+            nb_negative = int((np.linalg.eigvalsh(scaled_information) <= 0).sum())
+            fig, ax = plt.subplots(figsize=(figure_width + 1.5, figure_height + 2))
+            image = ax.imshow(
+                scaled_information, cmap="bwr", vmin=-1, vmax=1, aspect="auto"
+            )
+            ax.set_xticks(positions, names, rotation=70, ha="right")
+            ax.set_yticks(positions, names)
+            fig.colorbar(image, ax=ax, shrink=0.7)
+            ax.set_title(
+                "Normalized Fisher information matrix\n"
+                f"{nb_negative} direction(s) of negative curvature out of {len(names)}"
+            )
+            show(fig)
+
+        if error_message is not None:
+            print(
+                "Standard errors and distance to the maximum likelihood are not available.\n"
+                + textwrap.fill(error_message, 100)
+            )
+            return
+
+        se = standard_errors["se"].to_numpy()
+        fig, ax = plt.subplots(figsize=(figure_width, figure_height))
+        ax.barh(positions, se, height=0.6)
+        for position, value in zip(positions, se):
+            if np.isfinite(value):
+                ax.text(value, position, f" {value:.3g}", va="center", fontsize=8)
+        if np.isfinite(se).any():
+            ax.set_xlim(0, 1.2 * se[np.isfinite(se)].max())
+        ax.set_yticks(positions, names)
+        ax.set_ylim(len(names) - 0.5, -0.5)
+        ax.set_xlabel("Standard error, on the internal scale")
+        ax.set_title("Standard errors")
+        ax.grid(True, axis="x", linestyle="--", alpha=0.3)
+        show(fig)
+
+        fig, ax = plt.subplots(figsize=(figure_width, figure_height))
+        ax.errorbar(
+            standard_errors["distance_to_maximum"],
+            positions,
+            xerr=1.96 * standard_errors["distance_to_maximum_sd"],
+            fmt="o",
+            linewidth=2,
+        )
+        for bound in (-1, 1):
+            ax.axvline(bound, color="grey", linestyle="--", linewidth=0.8)
+        ax.axvline(0, color="black", linewidth=1)
+        ax.set_yticks(positions, names)
+        ax.set_ylim(len(names) - 0.5, -0.5)
+        ax.set_xlabel(
+            "Distance, in standard errors of the estimate\n(bar: 95 % uncertainty, narrower with more conditional samples)"
+        )
+        ax.set_title("Distance to the maximum likelihood")
+        ax.grid(True, axis="x", linestyle="--", alpha=0.3)
+        show(fig)
