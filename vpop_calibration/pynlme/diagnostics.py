@@ -628,6 +628,7 @@ class ModelDiagnostics:
             conditional_samples=self.sampler.total_samples
         )
         self.importance_sampler.compute_likelihood(nb_samples=nb_proposal_samples)
+        self.importance_sampler.plot_effective_sample_sizes()
 
     def compute_log_likelihood_around_estimates(
         self, nb_points: int = 11, relative_width: float = 0.2
