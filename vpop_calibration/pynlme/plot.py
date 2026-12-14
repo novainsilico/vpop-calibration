@@ -6,7 +6,6 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from matplotlib.ticker import MaxNLocator
-from sklearn.metrics import r2_score
 import random as rand
 import scipy.stats as stats
 import pandera.pandas as pa
@@ -15,9 +14,7 @@ from vpop_calibration.pynlme.diagnostics import (
     WeightedResidualsSchema,
     ResidualType,
 )
-from vpop_calibration.model.gp import GP
 from vpop_calibration.pynlme.utils import inverse_transform_param
-from vpop_calibration.structural_model.gp import StructuralGp
 from vpop_calibration.config import smoke_test
 from vpop_calibration.utils import time_scale_and_label
 
@@ -32,6 +29,8 @@ class PlottingUtility:
         scaling_2by2_plot: float = 2.0,
         n_columns: int = 3,
     ) -> tuple[dict, dict]:
+        from vpop_calibration.structural_model.gp import StructuralGp
+
         param_names = self.model_diag.model.descriptors
         gp_model_struct = self.model_diag.model.structural_model
         assert isinstance(
@@ -40,7 +39,7 @@ class PlottingUtility:
 
         if not hasattr(self.model_diag.sampler, "map"):
             self.model_diag.sample_conditional_distribution()
-        gp_model: GP = gp_model_struct.gp_model
+        gp_model = gp_model_struct.gp_model
         train_data = gp_model.data.full_df_raw[param_names].drop_duplicates()
 
         map_data = self.model_diag.sampler.map_parameters_df
@@ -415,8 +414,10 @@ class PlottingUtility:
             ]
 
             # Compute R² and RMSE
-            r2 = r2_score(gof_df["value"], gof_df["predicted_value"])
-            rmse = np.sqrt(np.mean((gof_df["value"] - gof_df["predicted_value"]) ** 2))
+            squared_errors = (gof_df["value"] - gof_df["predicted_value"]) ** 2
+            total_variation = (gof_df["value"] - gof_df["value"].mean()) ** 2
+            r2 = 1 - squared_errors.sum() / total_variation.sum()
+            rmse = np.sqrt(squared_errors.mean())
             metrics_text = f"$R^2 = {r2:.3f}$\n$RMSE= {rmse:.3f}$"
 
             # Plot (obs,pred) points

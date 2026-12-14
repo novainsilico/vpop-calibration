@@ -2,7 +2,11 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 from typing import Optional
-from IPython.display import display
+
+try:
+    from IPython.display import display
+except ImportError:
+    display = None
 
 from ..config import smoke_test
 
@@ -240,7 +244,8 @@ class LossPlot:
         self.ax.legend()
 
         plt.title("Training and validation loss over Iterations")
-        if not smoke_test:
+        self.handle = None
+        if not smoke_test and display is not None:
             self.handle = display(self.fig, display_id=True)
 
     def update_plot(
@@ -252,8 +257,7 @@ class LossPlot:
         self.traces["training"].set_data(iterations, train_losses)
         if len(validation_losses) > 0:
             self.traces["validation"].set_data(iterations, validation_losses)
-        if not smoke_test:
-            assert self.handle is not None
+        if self.handle is not None:
             self.ax.relim()
             self.ax.autoscale_view(scalex=True, scaley=True)
             self.handle.update(self.fig)

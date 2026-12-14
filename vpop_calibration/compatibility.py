@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+
 try:
     from tqdm.notebook import tqdm
 except ImportError:
@@ -17,3 +19,18 @@ except ImportError:
 
         def update(self, n=1):
             pass
+
+
+@contextmanager
+def optional_dependency(feature: str):
+    """Re-raise a missing optional package with an installation hint."""
+    try:
+        yield
+    except ModuleNotFoundError as e:
+        if e.name is not None and e.name.startswith("vpop_calibration"):
+            raise
+        raise ModuleNotFoundError(
+            f"{feature} requires the optional dependency '{e.name}'. "
+            "Install it with `pip install vpop-calibration[full]`.",
+            name=e.name,
+        ) from e
