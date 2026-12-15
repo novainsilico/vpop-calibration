@@ -1,5 +1,12 @@
 from contextlib import contextmanager
 
+from vpop_calibration.config import smoke_test
+
+try:
+    from IPython.display import display
+except ImportError:
+    display = None
+
 try:
     from tqdm.notebook import tqdm
 except ImportError:
@@ -34,3 +41,30 @@ def optional_dependency(feature: str):
             "Install it with `pip install vpop-calibration[full]`.",
             name=e.name,
         ) from e
+
+
+class LiveFigure:
+    """Show a figure, then redraw it in place as its data changes.
+
+    In a notebook, IPython replaces the displayed output. Without IPython,
+    matplotlib redraws the figure in its own window.
+    """
+
+    def __init__(self, fig):
+        self.fig = fig
+        self.handle = None
+        if smoke_test:
+            return
+        if display is not None:
+            self.handle = display(fig, display_id=True)
+        if self.handle is None:
+            fig.show()
+
+    def refresh(self):
+        if smoke_test:
+            return
+        if self.handle is not None:
+            self.handle.update(self.fig)
+        else:
+            self.fig.canvas.draw_idle()
+            self.fig.canvas.flush_events()

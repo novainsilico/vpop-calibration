@@ -2,14 +2,11 @@ try:
     import matplotlib.pyplot as plt
 except ImportError:
     plt = None
-try:
-    from IPython.display import display
-except ImportError:
-    display = None
 import pandas as pd
 import numpy as np
 
 
+from vpop_calibration.compatibility import LiveFigure
 from vpop_calibration.config import smoke_test
 
 
@@ -28,17 +25,20 @@ class OptimizerPlot:
         self.nb_plots = len(self.headers)
 
         self.nb_rows = int(np.ceil(self.nb_plots / self.nb_cols))
-        if plt is not None:
-            self.fig, self.axes = plt.subplots(
-                nrows=self.nb_rows,
-                ncols=self.nb_cols,
-                figsize=(
-                    self.nb_cols * self.facet_size[0],
-                    self.nb_rows * self.facet_size[1],
-                ),
-                squeeze=False,
-                sharex="all",
-            )
+        # Without matplotlib, the live plot is skipped.
+        self.live: LiveFigure | None = None
+        if plt is None:
+            return
+        self.fig, self.axes = plt.subplots(
+            nrows=self.nb_rows,
+            ncols=self.nb_cols,
+            figsize=(
+                self.nb_cols * self.facet_size[0],
+                self.nb_rows * self.facet_size[1],
+            ),
+            squeeze=False,
+            sharex="all",
+        )
         self.traces = {}
         for plot_idx, header in enumerate(self.headers):
             row, col = plot_idx // self.nb_cols, plot_idx % self.nb_cols
@@ -53,12 +53,13 @@ class OptimizerPlot:
             ax = self.axes[row, col]
             ax.axis("off")
 
-        if not smoke_test and plt is not None:
+        if not smoke_test:
             plt.tight_layout()
-            if display is not None:
-                self.handle = display(self.fig, display_id=True)
+        self.live = LiveFigure(self.fig)
 
     def update(self, history: pd.DataFrame):
+        if self.live is None:
+            return
         for header in self.headers:
             self.traces[header].set_data(history["iteration"], history[header])
 
@@ -66,9 +67,8 @@ class OptimizerPlot:
             for ax in self.axes.flatten():
                 ax.autoscale_view(scaley=True, scalex=False)
                 ax.relim()
-            if self.handle is not None:
-                self.handle.update(self.fig)
+            self.live.refresh()
 
     def close(self):
-        if plt is not None:
+        if self.live is not None:
             plt.close(self.fig)

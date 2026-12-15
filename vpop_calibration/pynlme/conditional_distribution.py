@@ -1,6 +1,6 @@
 from math import ceil
 
-from vpop_calibration.compatibility import tqdm
+from vpop_calibration.compatibility import LiveFigure, tqdm
 import torch
 import pandas as pd
 from typing import NamedTuple, Any
@@ -10,10 +10,6 @@ try:
     import matplotlib.pyplot as plt
 except ImportError:
     plt = None
-try:
-    from IPython.display import display
-except ImportError:
-    display = None
 
 
 from vpop_calibration.pynlme.model import StatisticalModel
@@ -258,6 +254,10 @@ class ConditionalDistributionSampler:
         self.samples = self.samples[-self.max_samples :]
 
     def build_convergence_plot(self, plot_indiv_figsize=(5.0, 5.0)):
+        if plt is None:
+            # Without matplotlib, the live plot is skipped.
+            self.live_plot = False
+            return
         self.fig, self.axes = plt.subplots(
             2, 1, figsize=plot_indiv_figsize, sharex=True
         )
@@ -283,8 +283,7 @@ class ConditionalDistributionSampler:
             "num_improved_ma": line1_ma,
             "individual": patient_lines,
         }
-        if not smoke_test:
-            self.handle = display(self.fig, display_id=True)
+        self.live = LiveFigure(self.fig)
 
     def update_convergence_plot(self):
 
@@ -308,10 +307,7 @@ class ConditionalDistributionSampler:
             for ax in self.axes:
                 ax.relim()
                 ax.autoscale_view()
-
-            if hasattr(self, "handle"):
-                if self.handle is not None:
-                    self.handle.update(self.fig)
+        self.live.refresh()
 
     @property
     def map_parameters_df(self) -> pd.DataFrame:

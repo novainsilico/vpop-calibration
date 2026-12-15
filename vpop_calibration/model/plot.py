@@ -3,11 +3,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from typing import Optional
 
-try:
-    from IPython.display import display
-except ImportError:
-    display = None
-
+from ..compatibility import LiveFigure
 from ..config import smoke_test
 
 
@@ -244,9 +240,7 @@ class LossPlot:
         self.ax.legend()
 
         plt.title("Training and validation loss over Iterations")
-        self.handle = None
-        if not smoke_test and display is not None:
-            self.handle = display(self.fig, display_id=True)
+        self.live = LiveFigure(self.fig)
 
     def update_plot(
         self,
@@ -257,7 +251,7 @@ class LossPlot:
         self.traces["training"].set_data(iterations, train_losses)
         if len(validation_losses) > 0:
             self.traces["validation"].set_data(iterations, validation_losses)
-        if self.handle is not None:
+        if not smoke_test:
             self.ax.relim()
             self.ax.autoscale_view(scalex=True, scaley=True)
-            self.handle.update(self.fig)
+        self.live.refresh()
