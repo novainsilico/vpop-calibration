@@ -21,12 +21,16 @@ def sample_nlme_params() -> MixedEffectParameters:
             "pdu_1": {
                 "initial_value": 10.0,
                 "initial_omega": 0.1,
-                "covariate_effects": {"foo": {"coef_name": "coef_foo_pdu1", "initial_value": 0.5}},
+                "covariate_effects": {
+                    "foo": {"coef_name": "coef_foo_pdu1", "initial_value": 0.5}
+                },
             },
             "pdu_2": {
                 "initial_value": 10.0,
                 "initial_omega": 0.1,
-                "covariate_effects": {"foo": {"coef_name": "coef_foo_pdu2", "initial_value": 0.5}},
+                "covariate_effects": {
+                    "foo": {"coef_name": "coef_foo_pdu2", "initial_value": 0.5}
+                },
                 "constraint": {"low": 1.0, "high": 100.0},
             },
         },
@@ -97,32 +101,46 @@ def test_joint_log_posterior(sample_nlme_params, obs_data, struct_model):
     optimizer.run()
 
 
-def test_residual_variances_carry_their_output_names(sample_nlme_params, obs_data):
+def test_residual_variances_carry_their_output_names(obs_data):
     # The error model lists out_2 before out_1, and the structural model places a
     # survival output before out_1: neither order may shift the reported labels.
-    error_model = sample_nlme_params.error_model
-    params = sample_nlme_params.model_copy(
-        update={"error_model": {"out_2": error_model["out_2"], "out_1": error_model["out_1"]}}
+    nlme_params = MixedEffectParameters(
+        random_effect_parameters={
+            "pdu_1": {
+                "initial_value": 10.0,
+                "initial_omega": 0.1,
+                "covariate_effects": {
+                    "foo": {"coef_name": "coef_foo_pdu1", "initial_value": 0.5}
+                },
+            }
+        },
+        covariates=["pdk_1"],
+        error_model={
+            "out_2": {"error_type": "proportional", "initial_variance": 0.5},
+            "out_1": {"error_type": "additive", "initial_variance": 0.1},
+        },
+        time_to_event={
+            "hazard_name": "hz",
+            "coefficients": {"beta_0": {"initial_value": -0.5}},
+        },
     )
 
-    def equations(mi_1, pdu_1, pdu_2, pdk_1, t, protocol_ovr_1, beta_0):
+    def equations(pdu_1, pdk_1, t, beta_0):
         out = torch.zeros_like(t)
         return torch.cat((out, out, out, out), dim=-1)
 
     struct_model = StructuralAnalytical(
         equations=equations,
         variable_names=["log_hz", "out_1", "cumulative_hz", "out_2"],
-        protocol_design=pd.DataFrame(
-            {"protocol_arm": ["arm-A", "arm-B"], "protocol_ovr_1": [1, 2]}
-        ),
+        protocol_design=pd.DataFrame({"protocol_arm": ["arm-A", "arm-B"]}),
     )
     nlme_model = StatisticalModel(
-        structural_model=struct_model, dataset=obs_data, input_params=params
+        structural_model=struct_model, dataset=obs_data, input_params=nlme_params
     )
     optimizer = PySaem(model=nlme_model, config=SaemConfigDict())
     optimizer.init_state()
 
     # The first iteration is a burn-in one: the variances keep their initial values
+    # so here we're just checking that the outputs are not scrambled
     summary = optimizer.step()
-
     assert summary.residual_variance == pytest.approx({"out_1": 0.1, "out_2": 0.5})

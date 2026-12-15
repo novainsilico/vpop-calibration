@@ -93,10 +93,12 @@ class IterSummary(NamedTuple):
         surv_coeffs_names: list[str],
     ) -> "IterSummary":
         mu_dict: dict[str, float] = {
-            name: estimates.beta[beta_names.index(name)].item() for name in random_effect_names
+            name: estimates.beta[beta_names.index(name)].item()
+            for name in random_effect_names
         }
         omega_dict: dict[str, float] = {
-            name: estimates.omega[i, i].item() for i, name in enumerate(random_effect_names)
+            name: estimates.omega[i, i].item()
+            for i, name in enumerate(random_effect_names)
         }
         mi_dict: dict[str, float] = {
             mi: estimates.model_intrinsic[i].item() for i, mi in enumerate(mi_names)
@@ -158,6 +160,7 @@ class IterSummary(NamedTuple):
             self.mu,
             self.omega,
             self.model_intrinsic,
+            self.surv_coeffs,
             self.cov,
             self.residual_variance,
         ]:
