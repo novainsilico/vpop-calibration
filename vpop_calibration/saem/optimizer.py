@@ -375,7 +375,7 @@ class PySaem:
             covariate_coeff_names=self.model.covariate_coeff_names,
             mi_names=self.model.mi_names,
             surv_coeffs_names=self.model.surv_coeff_names,
-            output_names=self.model.input_params.continuous_output_names,
+            output_names=self.model.output_names,
         )
         return summary
 
