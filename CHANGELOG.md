@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The SAEM iteration summary and history report each residual variance under the name of its own output. Before, the names followed the order of `error_model` and skipped the survival outputs, so a variance could carry the name of another output. The fit itself did not change.
+
 ### Removed
 
 - The dependency on the PyPI package `uuid`. It is a Python 2 copy of the standard library module, which the code already uses. In a Nix build, it hides the standard module and fails to parse.
