@@ -71,6 +71,12 @@ X_i = \begin{pmatrix}
 ```
 
 > [!NOTE]
+> It is generally a good idea to _center_ the covariates.
+> The typical value $\mu_k$ is the value of a patient whose covariates are all zero.
+> If no patient is close to zero (a body weight in kg, for example), $\mu_k$ and the coefficient $\rho$ of the covariate cannot be estimated separately.
+> Raising one and lowering the other gives almost the same predictions.
+
+> [!NOTE]
 > For the moment, only exponential covariates are implemented in the NLME, which implies that only continuous values may be taken into account in the covariate values. Different models are possible, and will be considered in future releases.
 
 ##### Random effects

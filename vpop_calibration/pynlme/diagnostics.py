@@ -500,6 +500,35 @@ class ModelDiagnostics:
         )
         return shrinkage_df
 
+    def report_covariate_centring(self) -> None:
+        patients = self.model.data.patients_df.drop_duplicates(subset="id")
+        parameters_by_covariate: dict[str, list[str]] = {}
+        for param in self.model.random_effect_names:
+            covariate_effects = self.model.input_params.random_effect_parameters[
+                param
+            ].covariate_effects
+            for covariate in covariate_effects or {}:
+                parameters_by_covariate.setdefault(covariate, []).append(param)
+        if not parameters_by_covariate:
+            print("No covariate has an effect.")
+            return
+        all_centred = True
+        for covariate, parameters in parameters_by_covariate.items():
+            values = patients[covariate].astype(float)
+            if values.nunique() == 2:
+                continue
+            mean, standard_deviation = values.mean(), values.std()
+            if abs(mean) > 2 * standard_deviation:
+                all_centred = False
+                plural = "s" if len(parameters) > 1 else ""
+                print(
+                    f"The covariate {covariate} is not centred (mean {mean:.2f}, standard deviation {standard_deviation:.2f}).\n"
+                    f"The typical value{plural} of {', '.join(parameters)} and the coefficient{plural} of {covariate} are hard to separate.\n"
+                    "Subtract a reference value, for example the mean."
+                )
+        if all_centred:
+            print("Every covariate with an effect is centred.")
+
     def compute_vpc(
         self,
         nb_samples: int = 100,
