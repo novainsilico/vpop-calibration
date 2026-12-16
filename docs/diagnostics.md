@@ -92,6 +92,14 @@ The bands show the variation of each sample quantile across simulations. The def
 ![vpc](./vpc.png)
 
 
+## Log-likelihood
+
+The log-likelihood is estimated by importance sampling. The proposal of each patient is a multivariate Student distribution fitted on the conditional samples.
+
+With too few conditional samples, the proposal is too narrow and $-2\log L$ is overestimated.
+Use at least 200 conditional samples per patient (the default), and more for models with many random effects or many patients, or with a single MCMC chain.
+Calling `sample_conditional_distribution` again adds samples to the existing ones.
+
 ## MAP against covariates
 
 For each population parameter, for each model covariate, plot the parameter's MAP of each patient against the value of the covariate. A variation of the MAP along the covariate axis indicates a correlation that might be added to the model.

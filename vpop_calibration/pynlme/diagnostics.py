@@ -176,7 +176,7 @@ class ModelDiagnostics:
 
     def sample_conditional_distribution(
         self,
-        nb_samples: int = 100,
+        nb_samples: int = 200,
         optimizer_last_state: MetropolisHastingsState | None = None,
     ) -> None:
         self.sampler.run_sampler(

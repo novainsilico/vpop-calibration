@@ -1,3 +1,4 @@
+import math
 import torch
 import torch.distributions as dist
 from typing import Any
@@ -8,10 +9,44 @@ from vpop_calibration.config import smoke_test, device, default_dtype
 from vpop_calibration.compatibility import tqdm
 
 
+class MultivariateStudentT:
+    def __init__(self, df: float, loc: torch.Tensor, scale: torch.Tensor):
+        self.df = df
+        self.loc = loc
+        self.scale = scale
+        self.scale_tril = torch.linalg.cholesky(scale)
+
+    def rsample(self, sample_shape: tuple[int, ...]) -> torch.Tensor:
+        normal = torch.randn(
+            *sample_shape, *self.loc.shape, device=device, dtype=default_dtype
+        )
+        chi2 = dist.Chi2(torch.tensor(self.df, device=device, dtype=default_dtype))
+        mixing = chi2.sample((*sample_shape, *self.loc.shape[:-1], 1))
+        correlated = (self.scale_tril @ normal.unsqueeze(-1)).squeeze(-1)
+        return self.loc + correlated * torch.sqrt(self.df / mixing)
+
+    def log_prob(self, value: torch.Tensor) -> torch.Tensor:
+        dimension = self.loc.shape[-1]
+        standardized = torch.linalg.solve_triangular(
+            self.scale_tril, (value - self.loc).unsqueeze(-1), upper=False
+        ).squeeze(-1)
+        log_determinant = torch.log(
+            torch.diagonal(self.scale_tril, dim1=-2, dim2=-1)
+        ).sum(dim=-1)
+        squared_distance = (standardized**2).sum(dim=-1)
+        return (
+            math.lgamma((self.df + dimension) / 2)
+            - math.lgamma(self.df / 2)
+            - dimension / 2 * math.log(self.df * math.pi)
+            - log_determinant
+            - (self.df + dimension) / 2 * torch.log1p(squared_distance / self.df)
+        )
+
+
 class ImportanceSampler:
     def __init__(self, model: StatisticalModel, df: float = 5.0):
         self.model = model
-        self.dist: dist.StudentT | None = None
+        self.dist: MultivariateStudentT | None = None
         self.df = df
 
     def get_state_dict(self) -> dict[str, Any]:
@@ -34,15 +69,13 @@ class ImportanceSampler:
     ) -> "ImportanceSampler":
         instance = cls(model=model, df=state_dict["df"])
         if state_dict["loc"]:
-            instance.dist = dist.StudentT(
-                df=torch.tensor(instance.df, device=device),
-                loc=torch.as_tensor(
-                    state_dict["loc"], device=device, dtype=default_dtype
-                ),
-                scale=torch.as_tensor(
-                    state_dict["scale"], device=device, dtype=default_dtype
-                ),
+            loc = torch.as_tensor(state_dict["loc"], device=device, dtype=default_dtype)
+            scale = torch.as_tensor(
+                state_dict["scale"], device=device, dtype=default_dtype
             )
+            if scale.dim() == loc.dim():
+                scale = torch.diag_embed(scale**2)
+            instance.dist = MultivariateStudentT(df=instance.df, loc=loc, scale=scale)
         if state_dict["log_lik"]:
             instance.log_lik = state_dict["log_lik"]
 
@@ -59,20 +92,20 @@ class ImportanceSampler:
         ), "Need more than one sample to estimate the student distribution."
 
         mu = torch.mean(etas, dim=0)
-        clamped_variances = torch.clamp(torch.var(etas, 0), 1e-6)
-        standard_deviations = torch.sqrt(clamped_variances)
-
-        self.dist = dist.StudentT(
-            df=torch.tensor(self.df, device=device), loc=mu, scale=standard_deviations
+        centered = etas - mu
+        covariances = torch.einsum("spi,spj->pij", centered, centered) / (
+            nb_samples - 1
         )
+        jitter = 1e-6 * torch.eye(nb_random_effects, device=device, dtype=default_dtype)
+
+        self.dist = MultivariateStudentT(df=self.df, loc=mu, scale=covariances + jitter)
 
     def _student_t_log_prob(self, student_samples: torch.Tensor) -> torch.Tensor:
         # Computes the log-density of a multivariate Student's t-distribution:
         assert (
             self.dist is not None
         ), "Invalid call of `_student_t_log_prob` before `fit_student_t_proposal`"
-        log_prob = self.dist.log_prob(student_samples)
-        return log_prob.sum(dim=-1)
+        return self.dist.log_prob(student_samples)
 
     def _generate_student_samples(self, nb_samples: int) -> torch.Tensor:
         assert (

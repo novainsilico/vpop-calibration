@@ -127,7 +127,7 @@ class ConditionalDistributionSampler:
 
     def run_sampler(
         self,
-        nb_samples: int = 100,
+        nb_samples: int = 200,
         optimizer_last_state: MetropolisHastingsState | None = None,
     ):
         # How many MCMC chains

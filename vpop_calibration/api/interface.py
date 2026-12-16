@@ -111,7 +111,7 @@ class NlmeModel:
 
     def sample_conditional_distribution(
         self,
-        nb_samples: int = 100,
+        nb_samples: int = 200,
     ) -> None:
         optimizer_last_state = getattr(self.optimizer, "mh_state", None)
         self.diagnostics.sample_conditional_distribution(
