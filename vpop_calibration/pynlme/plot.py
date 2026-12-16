@@ -1017,6 +1017,43 @@ class PlottingUtility:
             plt.show()
         plt.close(fig)
 
+    def effective_sample_sizes(self) -> None:
+        sampler = self.model_diag.importance_sampler
+        assert hasattr(
+            sampler, "effective_sample_sizes"
+        ), "Invalid call of `effective_sample_sizes` before `compute_log_likelihood_importance_sampling`"
+        effective_sample_sizes = np.sort(
+            sampler.effective_sample_sizes.detach().cpu().numpy()
+        )
+        fig, ax = plt.subplots(figsize=(7, 4.5))
+        ax.plot(
+            np.arange(1, len(effective_sample_sizes) + 1), effective_sample_sizes, "o"
+        )
+        ax.axhline(
+            sampler.nb_proposal_samples,
+            color="black",
+            linewidth=1.5,
+            label=f"Target: number of proposal samples ({sampler.nb_proposal_samples})",
+        )
+        ax.set_yscale("log")
+        ax.set_ylim(0.8, 2 * sampler.nb_proposal_samples)
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.set_xlabel(
+            "Patients, sorted by effective sample size\n\n"
+            "The effective sample size of a patient is the number of proposal\n"
+            "samples that really count in its likelihood estimate: all of them\n"
+            "when their weights are equal, 1 when a single sample carries almost\n"
+            "all the weight."
+        )
+        ax.set_ylabel("Effective sample size")
+        ax.set_title("Importance sampling: effective sample size of each patient")
+        ax.grid(True, linestyle="--", alpha=0.3)
+        ax.legend(loc="lower right")
+        if not smoke_test:
+            plt.tight_layout()
+            plt.show()
+        plt.close(fig)
+
     def log_likelihood_around_estimates(
         self,
         nb_columns: int = 5,
