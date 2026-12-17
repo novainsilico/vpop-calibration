@@ -106,8 +106,13 @@ class ImportanceSampler:
 
         N_tensor = torch.tensor(nb_samples, device=device, dtype=default_dtype)
 
-        marginal_log_lik = torch.logsumexp(log_posterior - log_q, dim=0) - torch.log(
-            N_tensor
-        )
+        log_weights = log_posterior - log_q
+        marginal_log_lik = torch.logsumexp(log_weights, dim=0) - torch.log(N_tensor)
         log_lik = marginal_log_lik.sum()
         self.log_lik = log_lik.item()
+        self.nb_proposal_samples = nb_samples
+
+        self.effective_sample_sizes = torch.exp(
+            2 * torch.logsumexp(log_weights, dim=0)
+            - torch.logsumexp(2 * log_weights, dim=0)
+        )
