@@ -7,6 +7,7 @@ import numpy as np
 from pandera.typing import DataFrame
 import torch
 
+from vpop_calibration.api import NlmeModel
 from vpop_calibration.pynlme.data import ObsData
 from vpop_calibration.pynlme.params import MixedEffectParameters
 from vpop_calibration.pynlme.model import StatisticalModel
@@ -137,3 +138,65 @@ def test_diagnostics(sample_nlme_params, obs_data, struct_model, request):
         pop_jinko_vpop.to_csv(GOLDEN_POP_PATH, index=False)
     expected_pop = pd.read_csv(GOLDEN_POP_PATH)
     assert_frame_equal(pop_jinko_vpop, expected_pop)
+
+
+HAZARD_RATES = {"fast": 0.5, "slow": 0.1}
+
+
+@pytest.fixture
+def two_arm_survival_model() -> NlmeModel:
+    patients = pd.DataFrame(
+        {
+            "id": ["p1", "p2", "p3", "p4", "p5", "p6"],
+            "protocol_arm": ["slow", "fast", "slow", "fast", "slow", "fast"],
+            "event_time": [2.0, 1.0, 4.0, 3.0, 6.0, 5.0],
+            "event_status": [True, True, False, True, True, False],
+        }
+    )
+    df = patients.assign(
+        time=0.5,
+        output_name="y",
+        value=[1.0, 1.2, 0.8, 1.1, 0.9, 1.3],
+        hazard_name="hz",
+    )
+
+    def equations(level, t, hazard_rate):
+        y = level + torch.zeros_like(t)
+        log_hz = torch.log(hazard_rate) + torch.zeros_like(t)
+        cumulative_hz = hazard_rate * t
+        return torch.cat((y, log_hz, cumulative_hz), dim=-1)
+
+    protocol_design = pd.DataFrame(
+        {
+            "protocol_arm": list(HAZARD_RATES.keys()),
+            "hazard_rate": list(HAZARD_RATES.values()),
+        }
+    )
+    struct_model = StructuralAnalytical(
+        equations, ["y", "log_hz", "cumulative_hz"], protocol_design=protocol_design
+    )
+    model_params = {
+        "random_effect_parameters": {
+            "level": {"initial_value": 1.0, "initial_omega": 0.1}
+        },
+        "error_model": {"y": {"error_type": "additive", "initial_variance": 0.1}},
+        "time_to_event": {"hazard_name": "hz", "coefficients": {}},
+    }
+    return NlmeModel(structural_model=struct_model, df=df, input_params=model_params)
+
+
+def test_predicted_survival_by_arm(two_arm_survival_model):
+    two_arm_survival_model.sample_conditional_distribution()
+    two_arm_survival_model.diagnostics.compute_predicted_survival()
+    predicted = two_arm_survival_model.diagnostics.predicted_survival
+    for protocol_arm, hazard_rate in HAZARD_RATES.items():
+        arm = predicted[predicted["protocol_arm"] == protocol_arm]
+        np.testing.assert_allclose(arm["time"], [0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+        np.testing.assert_allclose(arm["median"], np.exp(-hazard_rate * arm["time"]))
+
+
+def test_predicted_survival_is_reset_by_a_new_sampling(two_arm_survival_model):
+    two_arm_survival_model.sample_conditional_distribution()
+    two_arm_survival_model.diagnostics.compute_predicted_survival()
+    two_arm_survival_model.sample_conditional_distribution()
+    assert two_arm_survival_model.diagnostics.predicted_survival is None

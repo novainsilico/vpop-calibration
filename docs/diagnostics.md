@@ -18,6 +18,7 @@ All diagnostics use the fitted population parameters, held fixed.
 | PWRES | population predictions + variability | mean $\approx 0$, variance $\approx 1$ |
 | NPDE | full predictive distribution | $\approx\mathcal N(0,1)$ | 
 | VPC | quantiles over time | observed within simulated bands | 
+| Predicted survival | time-to-event model, per protocol arm | predicted curve close to the Kaplan-Meier curve | 
 | Log-likelihood | overall fit (model comparison) | only relative to other models | 
 | Shrinkage | informativeness of individual data | lower values support interpretation of individual estimates | 
 | MAP vs covariate | completeness of model fixed effects | absence of unmanaged correlations support model completeness |
@@ -97,3 +98,22 @@ The bands show the variation of each sample quantile across simulations. The def
 For each population parameter, for each model covariate, plot the parameter's MAP of each patient against the value of the covariate. A variation of the MAP along the covariate axis indicates a correlation that might be added to the model.
 
 ![map-vs-covariates](./map-vs-covariates.png)
+
+## Predicted survival against Kaplan-Meier
+
+This diagnostic applies to a model with a time-to-event part.
+
+The Kaplan-Meier curve is the survival observed in the data.
+The predicted curve is the survival computed by the model, from the cumulative hazard $H_i$ of each patient $i$:
+
+```math
+S_i(t) = \exp\left(-H_i(t)\right).
+```
+
+For each conditional sample, $S_i(t)$ is averaged over the patients of a protocol arm.
+The predicted curve of the arm is the median of this average over the conditional samples.
+
+Each protocol arm has its own color: the Kaplan-Meier curve is solid, the predicted curve is dashed.
+The predicted curve of an arm should stay close to its Kaplan-Meier curve.
+
+![predicted-survival](./predicted-survival.png)

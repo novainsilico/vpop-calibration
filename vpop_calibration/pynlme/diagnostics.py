@@ -130,6 +130,23 @@ def complete_log_likelihood(model, state, gaussian_params, predictions):
     return log_prior_etas_term + log_likelihood_observation_term
 
 
+def kaplan_meier(
+    durations: np.ndarray, event_observed: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute the Kaplan-Meier estimate of the survival curve."""
+    event_times = np.unique(durations[event_observed])
+    at_risk = (durations[None, :] >= event_times[:, None]).sum(axis=1)
+    nb_events = (
+        (durations[None, :] == event_times[:, None]) & event_observed[None, :]
+    ).sum(axis=1)
+    survival = np.cumprod(1 - nb_events / at_risk)
+    times = np.concatenate([[0.0], event_times, [durations.max()]])
+    survival = np.concatenate(
+        [[1.0], survival, survival[-1:] if len(survival) > 0 else [1.0]]
+    )
+    return times, survival
+
+
 class ModelDiagnostics:
     def __init__(
         self,
@@ -149,6 +166,7 @@ class ModelDiagnostics:
         self.shrinkage: torch.Tensor | None = None
         self.vpc: pd.DataFrame | None = None
         self.predicted_survival: pd.DataFrame | None = None
+        self.observed_survival: pd.DataFrame | None = None
         self.cached_population_predictions: torch.Tensor | None = None
         self.log_likelihood_around_estimates: pd.DataFrame | None = None
         self.normalized_scores: pd.DataFrame | None = None
@@ -188,6 +206,7 @@ class ModelDiagnostics:
         self.normalized_scores = None
         self.fisher_information_matrix = None
         self.standard_errors = None
+        self.predicted_survival = None
 
     def compute_iwres(self) -> None:
         """Compute Individual Weighted Residuals (IWRES), following the formula :
@@ -591,14 +610,15 @@ class ModelDiagnostics:
         self.vpc = vpc_df
 
     def compute_predicted_survival(self) -> None:
-        """Compute the median, over conditional samples, of the predicted survival of the population over time."""
-        if self.model.data.full_obs.survival_outputs is None:
+        """Compute, for each protocol arm, the median over conditional samples of the predicted survival over time."""
+        full_obs = self.model.data.full_obs
+        if full_obs.survival_outputs is None:
             raise ValueError("The model has no survival outputs.")
         if not hasattr(self.sampler, "samples"):
             raise ValueError(
                 "The conditional distribution has not yet been sampled from. Use `sample_conditional_distribution` first."
             )
-        time_grid = generate_survival_time_grid(self.model.data.full_obs)
+        time_grid = generate_survival_time_grid(full_obs)
         samples = self.sampler.total_samples
         thetas = self.model.convert_physical_to_thetas_all_patients(
             samples.physical_params_samples
@@ -606,13 +626,54 @@ class ModelDiagnostics:
         inputs = self.model.convert_thetas_to_model_parameters_all_patients(thetas)
         cumulative_hazard, _ = self.model._predict(inputs=inputs, pred_index=time_grid)
         times = time_grid.time.ref_values
-        survival = torch.exp(
-            -cumulative_hazard.view(-1, self.model.nb_patients, len(times))
+        survival = (
+            torch.exp(-cumulative_hazard.view(-1, self.model.nb_patients, len(times)))
+            .detach()
+            .cpu()
+            .numpy()
         )
-        population_survival = survival.mean(dim=1).detach().cpu().numpy()
-        self.predicted_survival = pd.DataFrame(
-            {"time": times, "median": np.median(population_survival, axis=0)}
+        patient_arms = (
+            full_obs.to_pandas()[["id", "protocol_arm"]]
+            .drop_duplicates("id")
+            .set_index("id")["protocol_arm"]
+            .loc[time_grid.id.ref_values]
+            .to_numpy()
         )
+        arm_records = []
+        for protocol_arm in np.unique(patient_arms):
+            arm_survival = survival[:, patient_arms == protocol_arm, :].mean(axis=1)
+            arm_records.append(
+                pd.DataFrame(
+                    {
+                        "protocol_arm": protocol_arm,
+                        "time": times,
+                        "median": np.median(arm_survival, axis=0),
+                    }
+                )
+            )
+        self.predicted_survival = pd.concat(arm_records, ignore_index=True)
+
+    def compute_observed_survival(self) -> None:
+        """Compute the Kaplan-Meier curve of the data for each protocol arm."""
+        full_obs = self.model.data.full_obs
+        if full_obs.survival_outputs is None:
+            raise ValueError("The model has no survival outputs.")
+        obs_df = full_obs.to_pandas()
+        events_df = obs_df[
+            obs_df["output_name"] == full_obs.survival_outputs.log_hazard
+        ]
+        arm_records = []
+        for protocol_arm, arm_df in events_df.groupby("protocol_arm"):
+            times, survival = kaplan_meier(
+                arm_df["time"].to_numpy(dtype=float),
+                arm_df["value"].to_numpy(dtype=bool),
+            )
+            arm_records.append(
+                pd.DataFrame(
+                    {"protocol_arm": protocol_arm, "time": times, "survival": survival}
+                )
+            )
+        self.observed_survival = pd.concat(arm_records, ignore_index=True)
 
     def compute_log_likelihood_importance_sampling(
         self, nb_proposal_samples: int = 100

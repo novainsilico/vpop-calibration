@@ -866,49 +866,53 @@ class PlottingUtility:
         time_unit: str | None = None,
     ):
         """Plot the Kaplan-Meier curve of the data against the median of the predicted survival."""
-        pred_df = self.model_diag.predicted_survival
-        if pred_df is None:
+        if self.model_diag.predicted_survival is None:
             self.model_diag.compute_predicted_survival()
-            pred_df = self.model_diag.predicted_survival
+        if self.model_diag.observed_survival is None:
+            self.model_diag.compute_observed_survival()
+        pred_df = self.model_diag.predicted_survival
+        obs_df = self.model_diag.observed_survival
         assert pred_df is not None
-
-        full_obs = self.model_diag.model.data.full_obs
-        assert full_obs.survival_outputs is not None
-        obs_df = full_obs.to_pandas()
-        events_df = obs_df[
-            obs_df["output_name"] == full_obs.survival_outputs.log_hazard
-        ]
-        km_times, km_survival = kaplan_meier(
-            events_df["time"].to_numpy(dtype=float),
-            events_df["value"].to_numpy(dtype=bool),
-        )
+        assert obs_df is not None
 
         xlabel, time_scale = time_scale_and_label(time_unit)
-        times = pred_df["time"].to_numpy(dtype=float) / time_scale
+        protocol_arms = pred_df["protocol_arm"].unique()
+        colors = plt.get_cmap("brg")(np.linspace(0, 1, len(protocol_arms)))
 
         fig, ax = plt.subplots(figsize=(facet_width, facet_height))
         ax.set_facecolor("#fdfdfd")
         ax.grid(True, linestyle="--", alpha=0.3)
-        ax.step(
-            km_times / time_scale,
-            km_survival,
-            where="post",
-            color="#033a0d",
-            linewidth=1.5,
-            label="Kaplan-Meier",
+        legend_handles = []
+        for color, protocol_arm in zip(colors, protocol_arms):
+            arm_obs_df = obs_df[obs_df["protocol_arm"] == protocol_arm]
+            arm_pred_df = pred_df[pred_df["protocol_arm"] == protocol_arm]
+            ax.step(
+                arm_obs_df["time"] / time_scale,
+                arm_obs_df["survival"],
+                where="post",
+                color=color,
+                linewidth=1.5,
+            )
+            ax.plot(
+                arm_pred_df["time"] / time_scale,
+                arm_pred_df["median"],
+                color=color,
+                linewidth=1.5,
+                linestyle="--",
+            )
+            legend_handles.append(
+                Line2D([0], [0], color=color, lw=1.5, label=protocol_arm)
+            )
+        legend_handles.append(
+            Line2D([0], [0], color="gray", lw=1.5, ls="-", label="Kaplan-Meier")
         )
-        ax.plot(
-            times,
-            pred_df["median"],
-            color="#D389C9",
-            linewidth=1.5,
-            linestyle="--",
-            label="Predicted median",
+        legend_handles.append(
+            Line2D([0], [0], color="gray", lw=1.5, ls="--", label="Predicted median")
         )
         ax.set_xlabel(xlabel)
         ax.set_ylabel("Survival probability")
         ax.set_ylim(0, 1.02)
-        ax.legend(loc="upper right", fontsize=8)
+        ax.legend(handles=legend_handles, loc="upper right", fontsize=8)
         if not smoke_test:
             plt.tight_layout()
             plt.show()
@@ -1238,20 +1242,3 @@ class PlottingUtility:
         ax.set_title("Distance to the maximum likelihood")
         ax.grid(True, axis="x", linestyle="--", alpha=0.3)
         show(fig)
-
-
-def kaplan_meier(
-    durations: np.ndarray, event_observed: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """Compute the Kaplan-Meier estimate of the survival curve."""
-    event_times = np.unique(durations[event_observed])
-    at_risk = (durations[None, :] >= event_times[:, None]).sum(axis=1)
-    nb_events = (
-        (durations[None, :] == event_times[:, None]) & event_observed[None, :]
-    ).sum(axis=1)
-    survival = np.cumprod(1 - nb_events / at_risk)
-    times = np.concatenate([[0.0], event_times, [durations.max()]])
-    survival = np.concatenate(
-        [[1.0], survival, survival[-1:] if len(survival) else [1.0]]
-    )
-    return times, survival
