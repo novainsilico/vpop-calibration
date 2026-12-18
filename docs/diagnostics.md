@@ -21,6 +21,11 @@ All diagnostics use the fitted population parameters, held fixed.
 | Log-likelihood | overall fit (model comparison) | only relative to other models | 
 | Shrinkage | informativeness of individual data | lower values support interpretation of individual estimates | 
 | MAP vs covariate | completeness of model fixed effects | absence of unmanaged correlations support model completeness |
+| Log-likelihood around the estimates | SAEM convergence, parameter by parameter | each curve peaks at the SAEM estimate |
+| Normalized score | SAEM convergence | within $\pm 1.96$ |
+| Fisher information matrix | curvature of the likelihood at the estimates | positive definite |
+| Standard errors | precision of the estimates | small compared with the estimates |
+| Distance to the maximum likelihood | SAEM convergence, in standard errors | small compared with 1 |
 
 ## Individual Weighted Residuals (IWRES)
 
@@ -97,3 +102,132 @@ The bands show the variation of each sample quantile across simulations. The def
 For each population parameter, for each model covariate, plot the parameter's MAP of each patient against the value of the covariate. A variation of the MAP along the covariate axis indicates a correlation that might be added to the model.
 
 ![map-vs-covariates](./map-vs-covariates.png)
+
+## Shrinkage
+
+Shrinkage measures how much the individual estimates are pulled towards the population value.
+For each random effect $k$, it compares the spread of the approximate MAP random effects across patients with the fitted standard deviation:
+
+```math
+\mathrm{shrinkage}_k = 1-\frac{\mathrm{SD}_i\big(\hat\eta_{ik}\big)}{\sqrt{\hat\Omega_{kk}}}.
+```
+
+$\hat\eta_{ik}$ is the approximate MAP of patient $i$, as for IWRES.
+`report_shrinkage` returns it in percent.
+
+  * Close to 0: the individual data carry enough information on this parameter.
+  * Above 20 to 30 %: the individual estimates are pulled towards the population value. IWRES, MAP against covariates and the correlations between MAP are then unreliable [(Savic & Karlsson, 2009)](https://doi.org/10.1208/s12248-009-9133-0).
+  * Negative: possible with few patients, because the spread across patients is itself an estimate.
+
+## Convergence diagnostics
+
+The next diagnostics check that the SAEM estimates are at the maximum likelihood.
+They use the conditional samples: call `sample_conditional_distribution` first.
+
+Each population parameter $\Theta_k$ is taken on the scale SAEM works on.
+
+### Complete-data log-likelihood around the estimates
+
+Each parameter $\Theta_k$ is moved around its estimate $\hat\Theta_k$, while the other parameters stay fixed.
+At each value, the complete-data log-likelihood is averaged over the $M$ conditional samples $\theta_i^{(m)}$ of each patient, drawn at the estimates:
+
+```math
+\sum_{i=1}^N \frac1M\sum_{m=1}^M \log p\big(y_i, \theta_i^{(m)} ; \Theta\big).
+```
+
+To change the window around each estimate, call `compute_log_likelihood_around_estimates(relative_width=...)` before the plot.
+
+  * Each curve should peak at the red line, the SAEM estimate.
+  * The orange dashed line is the tangent at the estimate. Its slope is the score (next section). It is flat at the maximum.
+  * The grey areas are values where $\Omega$ is not positive definite or a variance is negative. A curve stops there.
+
+The complete-data log-likelihood is narrower than the observed-data log-likelihood, so it does not give standard errors.
+
+![log-likelihood-around-estimates](./log-likelihood-around-estimates.png)
+
+### Normalized score
+
+The score is the slope of the observed-data log-likelihood at the estimates.
+It is zero at the maximum likelihood.
+It is estimated from the conditional samples:
+
+```math
+s_k = \sum_{i=1}^N \mathbb E\Big[\partial_{\Theta_k} \log p\big(y_i,\theta_i;\hat\Theta\big) \,\Big|\, y_i\Big].
+```
+
+The derivative is computed by finite differences.
+The expectation is the mean over the conditional samples of patient $i$.
+
+$s_k$ has a sampling error, so it is never exactly zero.
+The normalized score divides it by the standard deviation of this error, estimated from the spread between the $C$ MCMC chains:
+
+```math
+z_k = \frac{s_k}{\sqrt{\sum_i \operatorname{Var}_c\big(\bar s_{ick}\big)/C}},
+```
+
+where $\bar s_{ick}$ is the mean score of patient $i$ in chain $c$.
+
+  * Within $\pm 1.96$ (grey band): the estimate is compatible with the maximum likelihood.
+  * Outside the band: SAEM has probably not converged on this parameter. Run more iterations.
+
+With a single MCMC chain, the samples of a patient are correlated.
+The noise is then underestimated, and the normalized score is overestimated.
+Use several chains (`nb_chains`).
+
+The values are stored in `normalized_scores`: column `total_score` for $s_k$, column `z_score` for $z_k$.
+
+![normalized-score](./normalized-score.png)
+
+### Fisher information matrix and standard errors
+
+The observed Fisher information matrix is the curvature of the observed-data log-likelihood at the estimates.
+Its inverse estimates the covariance of the estimates.
+It is computed with Louis' formula, from the conditional samples and on the same scale as the score:
+
+```math
+I = -\sum_{i=1}^N \Big( \mathbb E\big[H_i \mid y_i\big] + \operatorname{Cov}\big(s_i \mid y_i\big) \Big),
+\qquad \mathrm{SE}_k = \sqrt{\big(I^{-1}\big)_{kk}},
+```
+
+where $s_i$ and $H_i$ are the gradient and the Hessian of $\log p(y_i,\theta_i;\Theta)$ at $\hat\Theta$, computed by finite differences.
+
+The figure shows $I_{kl}/\sqrt{|I_{kk} I_{ll}|}$, so that all parameters share one color scale.
+Its title gives the number of directions of negative curvature.
+
+  * No direction of negative curvature: the matrix is positive definite, and the standard errors are computed.
+  * At least one: the estimates are not at a maximum of the likelihood, and the standard errors are not available. A message names the parameters most involved.
+  * A coefficient close to 1 or -1: the data hardly separate the two parameters.
+
+A matrix that is not positive definite has three possible causes:
+
+  * SAEM has not converged: run more iterations.
+  * Too few conditional samples: call `sample_conditional_distribution` again.
+  * A parameter cannot be estimated from the data, for example a correlation close to 1 or -1 in $\Omega$: simplify the model.
+
+The standard errors are on the scale SAEM works on.
+
+The values are stored in `fisher_information_matrix` and in column `se` of `standard_errors`.
+
+![fisher-information-matrix](./fisher-information-matrix.png)
+
+![standard-errors](./standard-errors.png)
+
+### Distance to the maximum likelihood
+
+This diagnostic gives how far each estimate still is from the maximum likelihood, in standard errors of the estimate.
+One Newton step from the estimates gives the remaining move, $I^{-1}s$.
+For each parameter, it is divided by the standard error:
+
+```math
+d_k = \frac{\big(I^{-1}s\big)_k}{\mathrm{SE}_k}.
+```
+
+It needs the standard errors, so it is available only when the Fisher information matrix is positive definite.
+
+  * $|d_k|$ small compared with 1 (dashed lines): the remaining distance is negligible compared with the uncertainty of the estimate.
+  * $|d_k|$ close to 1 or above: SAEM stopped too far from the maximum. Run more iterations.
+  * The bar is the 95 % uncertainty of $d_k$, from the spread between MCMC chains. If it is wide compared with 1, call `sample_conditional_distribution` again to add conditional samples.
+
+The values are stored in columns `distance_to_maximum` and `distance_to_maximum_sd` of `standard_errors`.
+
+![distance-to-maximum](./distance-to-maximum.png)
